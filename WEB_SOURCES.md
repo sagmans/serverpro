@@ -1,6 +1,6 @@
 # Web Sources for serverpro
 
-Date: 2026-11-20
+Date: 2026-11-20 (VPS provider evaluation added 2026-12-01)
 Scope: provider-agnostic serverpro references
 
 Prefer official provider/API docs. If guides conflict with API references, trust
@@ -466,6 +466,46 @@ ownership/custom tags plus that target tag. Recovery and deletion reject
 additional tags and direct droplet-ID attachments. The firewall is created
 before the droplet, keeps SSH closed, and allows Tailscale UDP ports `41641`
 and `3478` inbound.
+
+### VPS provider evaluation (2026-12-01)
+
+```text
+https://www.hetzner.com/cloud/regular-performance/
+https://www.hetzner.com/pressroom/statement-price-adjustment/
+https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/
+https://status.hetzner.com/incident/0a75c7ae-3377-41dc-aabe-601063724d24
+https://upcloud.com/pricing/
+https://developers.upcloud.com/1.3/
+https://developers.upcloud.com/1.3/8-servers/
+https://developers.upcloud.com/1.3/24-api-tokens/
+https://www.linode.com/pricing/
+https://techdocs.akamai.com/linode-api/reference/api
+https://api.linode.com/v4/linode/types
+https://www.digitalocean.com/pricing/droplets
+https://docs.digitalocean.com/platform/regional-availability/
+https://www.vultr.com/pricing/
+https://api.vultr.com/v2/plans
+https://www.scaleway.com/en/pricing/virtual-instances/
+https://www.scaleway.com/en/developers/api/instance/
+https://www.ovhcloud.com/en/vps/
+https://api.ovh.com/1.0/vps.json
+https://api.ovh.com/1.0/cloud.json
+https://api.ovh.com/1.0/order.json
+https://www.netcup.com/en/server/vps
+https://helpcenter.netcup.com/en/wiki/server/rest-api
+https://github.com/fbnlrz/netcup-scp/blob/main/references/endpoints.md
+https://contabo.com/en/vps/
+https://api.contabo.com/
+https://www.civo.com/pricing
+https://www.civo.com/api/instances
+```
+
+Use: compare compute providers for adapter feasibility, price, footprint, and
+capacity. The evaluation and ranking live in
+`docs/vps-provider-evaluation.md`; this section keeps the external references
+it relies on. Hetzner capacity and prices changed twice in 2026, so recheck
+stock and list prices before ordering. OVHcloud VPS uses a cart order flow and
+Netcup's SCP API cannot create servers; neither is a routine adapter candidate.
 
 ### Tailscale API and first-boot artifacts
 

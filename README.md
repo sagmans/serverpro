@@ -62,6 +62,7 @@ Create provider accounts and tokens before live use:
 - [Hetzner setup](docs/hetzner-account-setup.md)
 - [Vultr setup](docs/vultr-account-setup.md)
 - [DigitalOcean setup](docs/digitalocean-account-setup.md)
+- [VPS provider evaluation](docs/vps-provider-evaluation.md)
 - [Tailscale setup](docs/tailscale-setup.md)
 - [Cloudflare Tunnel setup](docs/cloudflare-tunnel-setup.md) optional
 

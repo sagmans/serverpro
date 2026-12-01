@@ -60,6 +60,8 @@ workflow files. A missing tool blocks the hook.
 - `docs/hetzner-account-setup.md` — Hetzner setup reference.
 - `docs/vultr-account-setup.md` — Vultr setup reference.
 - `docs/digitalocean-account-setup.md` — DigitalOcean setup reference.
+- `docs/vps-provider-evaluation.md` — VPS provider evaluation and adapter
+  roadmap.
 - `docs/tailscale-setup.md` — Tailscale setup reference.
 - `docs/cloudflare-tunnel-setup.md` — Cloudflare Tunnel setup reference.
 - `LICENSE` — license terms.
