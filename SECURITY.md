@@ -594,7 +594,15 @@ Bootstrap still saves them to disk before it runs them. The other tools:
   `CC94B39C77AE7342A68B89628A682D308D4E5E73`. Missing, substituted, or additional
   primary keys fail before the key can enter the trusted keyring. The installer
   uses the explicit noble repository and requires cloudflared `2026.11.0` or
-  newer; ingress-enabled doctor runs verify both that floor and service state.
+  newer; ingress-enabled doctor runs verify that floor, service state, and
+  strict post-quantum enforcement (`NeedDaemonReload=no`,
+  `TUNNEL_POST_QUANTUM=true` loaded in `systemctl show --property=Environment
+  --value cloudflared.service`, and `TUNNEL_POST_QUANTUM=true` present in the
+  running `MainPID`'s `/proc/<pid>/environ` without printing environ values).
+  Install and active repair atomically write
+  `/etc/systemd/system/cloudflared.service.d/10-post-quantum.conf` without
+  rewriting `/etc/systemd/system/cloudflared.service`, so custom base units
+  remain intact while enforcing fail-closed post-quantum edge tunnels.
   Older connectors still trust eight eMudhra intermediate CAs whose private
   keys were compromised, ship vulnerable go-jose and go-chi modules, expose
   metrics debug endpoints, or omit semicolon path-parameter normalization for

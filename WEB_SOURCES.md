@@ -723,11 +723,15 @@ https://pkg.cloudflare.com/cloudflared/dists/noble/main/binary-arm64/Packages
 https://github.com/cloudflare/cloudflared/releases/tag/2026.11.0
 https://raw.githubusercontent.com/cloudflare/cloudflared/master/RELEASE_NOTES
 https://blog.cloudflare.com/emudhra-certificate-compromise/
+https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-run-parameters/#post-quantum
 ```
 
-Use: connector install source, Ubuntu 24.04 package floor `2026.11.0`, and apt
-trust root. Package indexes and release reviewed 2026-11-20 (floor raised from
-`2026.10.6` to `2026.11.0`, published 2026-11-12; noble index serves `2026.11.1`).
+Use: connector install source, Ubuntu 24.04 package floor `2026.11.0`, strict
+post-quantum mode (`TUNNEL_POST_QUANTUM=true` via systemd drop-in
+`/etc/systemd/system/cloudflared.service.d/10-post-quantum.conf`, reviewed
+2026-12-03), and apt trust root. Package indexes and release reviewed
+2026-11-20 (floor raised from `2026.10.6` to `2026.11.0`, published 2026-11-12;
+noble index serves `2026.11.1`).
 Earlier builds still trust eight eMudhra intermediate CAs whose private keys
 were compromised (`2026.10.2`), expose metrics debug endpoints (`2026.10.4`,
 VULN-176088), ship vulnerable go-chi (`2026.10.5`, VULN-183456) and go-jose

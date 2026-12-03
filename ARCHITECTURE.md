@@ -93,12 +93,18 @@ access paths for app-owned deployment flows.
     the reviewed minimum.
   - Doctor check and repair scripts render from the same shell helpers. The
     check prints one reason on failure: not installed, a non-installed package
-    status, the installed version below the floor, or the systemctl state.
-    The repair never fetches a key and never writes the token or unit. It
+    status, the installed version below the floor, a missing or mismatched
+    receipt, the systemctl state, pending daemon reload, or missing
+    `TUNNEL_POST_QUANTUM=true` in `cloudflared.service`'s loaded systemd
+    `Environment` or running process `/proc/<MainPID>/environ`.
+    The repair never fetches a key and never writes the token or base unit. It
     requires the provisioned unit and token, re-verifies the installed keyring
     fingerprint and the exact apt source line (migrating only the legacy
     suite-`any` line to the codename suite), upgrades from that repository
-    to at least the floor, then enables and restarts the service.
+    to at least the floor, writes the managed drop-in
+    `/etc/systemd/system/cloudflared.service.d/10-post-quantum.conf` atomically,
+    runs `systemctl daemon-reload`, enables and restarts the service, and
+    verifies strict PQ is active in the restarted process.
   - Read-only drift reads: the connector host state through the shared
     `cloudflared_host_state` helper, which the doctor `cloudflared ingress`
     check uses with ingress `none`, and an exact apt pin check for managed

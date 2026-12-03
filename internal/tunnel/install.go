@@ -47,9 +47,10 @@ const (
 	// 500 of every other repository yet below 1000, so the pin never asks apt
 	// to downgrade an installed newer connector.
 	cloudflaredAPTPinPriority = "990"
-	// stagingSuffix names the sibling file the pin and the install receipt are
-	// staged in, so the rename that publishes each is atomic and neither apt
-	// nor the doctor check ever reads a half-written file.
+	// stagingSuffix names the sibling file staged writes (apt pin, apt source
+	// migration, install receipt, and PQ systemd drop-in) use so the rename
+	// that publishes each is atomic and neither apt, systemd, nor doctor ever
+	// reads a half-written file.
 	stagingSuffix = ".serverpro-new"
 	// cloudflaredReceiptPath records the version and binary digest of the
 	// connector serverpro installed from the Cloudflare repository. The signed
@@ -122,32 +123,41 @@ func cloudflaredAPTPreferences() string {
 // CheckCommand prints exactly one reason when the connector is unhealthy.
 // Doctor evidence carries this output because the batch error alone only
 // reports an exit status, which cannot tell a missing package from an
-// outdated one, a connector serverpro did not install, or a stopped service.
+// outdated one, a connector serverpro did not install, a stopped service, or
+// a service missing strict post-quantum enforcement.
 // The provenance step compares the installed version and binary digest with
 // the install receipt, so a dpkg -i or other-repository connector fails even
-// above the package floor; it reads only world-readable files.
+// above the package floor. The PQ step also checks /proc/<MainPID>/environ
+// (as root, without printing environ values) so EnvironmentFile overrides and
+// un-restarted processes fail closed.
 func CheckCommand() string {
-	return checkVariables(cloudflaredBinaryPath, cloudflaredReceiptPath) + checkProvenance + checkServiceActive + checkSummary
+	return checkCommand(cloudflaredBinaryPath, cloudflaredReceiptPath, cloudflaredProcRoot)
+}
+
+// checkCommand takes the on-disk paths so tests can execute the managed check
+// against a scratch binary, receipt, proc root, and fake systemctl.
+func checkCommand(binaryPath, receiptPath, procRoot string) string {
+	return checkVariables(binaryPath, receiptPath) + checkActiveServiceHelper(procRoot) + checkProvenance + "check_active_cloudflared || exit 1\n" + checkSummary
 }
 
 // UnmanagedCheckCommand audits a connector on a host whose configured ingress
 // is "none". That setting only says serverpro set up no tunnel; another tool
 // can still install or run cloudflared, and such a connector carries the same
-// trust-store risk as a managed one. The host decides its own state at read
-// time: no package and no binary passes, an enabled or active service gets
-// the full managed check, and a dormant package gets the floor and receipt
-// check without a running service. Like CheckCommand it reads no 0600 file.
+// trust-store and PQ risk as a managed one. The host decides its own state at
+// read time: no package and no binary passes, an enabled or active service
+// gets the full managed check, and a dormant package gets the floor and
+// receipt check without a running service.
 func UnmanagedCheckCommand() string {
-	return unmanagedCheckCommand(cloudflaredBinaryPath, cloudflaredReceiptPath)
+	return unmanagedCheckCommand(cloudflaredBinaryPath, cloudflaredReceiptPath, cloudflaredProcRoot)
 }
 
 // unmanagedCheckCommand takes the on-disk paths so tests can execute the
-// rendered check against a scratch binary and receipt.
-func unmanagedCheckCommand(binaryPath, receiptPath string) string {
-	return checkVariables(binaryPath, receiptPath) + hostStateHelper + unmanagedCheckDispatch + checkProvenance + unmanagedCheckService + checkSummary
+// rendered check against a scratch binary, receipt, and proc root.
+func unmanagedCheckCommand(binaryPath, receiptPath, procRoot string) string {
+	return checkVariables(binaryPath, receiptPath) + hostStateHelper + checkActiveServiceHelper(procRoot) + unmanagedCheckDispatch + checkProvenance + unmanagedCheckService + checkSummary
 }
 
-// checkVariables pins every value the read checks use. The paths are
+// checkVariables pins every value the read checks share. The paths are
 // parameters only so tests can point them at scratch files.
 func checkVariables(binaryPath, receiptPath string) string {
 	cloudflared := hostplatform.CloudflaredPackageBaseline()
@@ -197,13 +207,20 @@ if [ -z "${binary_digest}" ] || [ "${receipt_version}" != "${installed_version}"
 fi
 `
 
-// checkServiceActive is the managed check's service gate: a tunnel that
-// serverpro provisioned must always be serving.
-const checkServiceActive = `if ! service_state=$(systemctl is-active "${service_name}" 2>&1); then
-  printf '%s service is not active: %s\n' "${service_name}" "${service_state:-unknown}"
-  exit 1
-fi
+// checkActiveServiceHelper defines the single active-service gate shared by
+// CheckCommand and active UnmanagedCheckCommand: the systemd service must be
+// active and satisfy strict post-quantum verification.
+func checkActiveServiceHelper(procRoot string) string {
+	return checkPostQuantumHelper() + `
+check_active_cloudflared() {
+  if ! service_state=$(systemctl is-active "${service_name}" 2>&1); then
+    printf '%s service is not active: %s\n' "${service_name}" "${service_state:-unknown}"
+    return 1
+  fi
+  check_cloudflared_post_quantum ` + shell.Quote(procRoot) + `
+}
 `
+}
 
 // checkSummary is the one line a passing check prints; doctor shows it as
 // evidence, so a repair visibly lands on the version and service state.
@@ -223,15 +240,12 @@ case "${host_state}" in
 esac
 `
 
-// unmanagedCheckService requires a running service only when someone enabled
-// or started the connector. A dormant package must stay stopped, so its
-// summary names the state instead of a systemd result.
+// unmanagedCheckService requires a running service with strict PQ loaded only
+// when someone enabled or started the connector. A dormant package must stay
+// stopped, so its summary names the state instead of a systemd result.
 const unmanagedCheckService = `service_state=` + hostStateDormant + `
 if [ "${host_state}" = ` + hostStateActive + ` ]; then
-  if ! service_state=$(systemctl is-active "${service_name}" 2>&1); then
-    printf '%s service is not active: %s\n' "${service_name}" "${service_state:-unknown}"
-    exit 1
-  fi
+  check_active_cloudflared || exit 1
 fi
 `
 
@@ -370,6 +384,10 @@ DPKG_STATUS_PATH=%s
 CLOUDFLARED_APT_PREFERENCES=%s
 APT_LOCK_TIMEOUT=%d
 CLOUDFLARED_UNIT=%s
+CLOUDFLARED_PQ_DROPIN_PATH=%s
+CLOUDFLARED_PQ_DROPIN=%s
+CLOUDFLARED_PROC_ROOT=%s
+CLOUDFLARED_PQ_STARTUP_WAIT=%d
 CLOUDFLARED_TOKEN=%s
 CLOUDFLARED_BINARY=%s
 CLOUDFLARED_RECEIPT=%s
@@ -394,6 +412,10 @@ CLOUDFLARED_RECEIPT=%s
 		shell.Quote(cloudflaredAPTPreferences()),
 		hostplatform.APTLockTimeoutSeconds,
 		cloudflaredUnitPath,
+		cloudflaredPQDropinPath,
+		shell.Quote(cloudflaredPQDropinContent),
+		cloudflaredProcRoot,
+		cloudflaredPQStartupWaitSeconds,
 		cloudflaredTokenPath,
 		cloudflaredBinaryPath,
 		cloudflaredReceiptPath,
@@ -406,6 +428,7 @@ CLOUDFLARED_RECEIPT=%s
 const scriptHelpers = `
 cloudflare_key_tmp=
 cloudflare_key_publish_tmp=
+staged_file_tmp=
 cleanup() {
   if [ -n "${cloudflare_key_tmp}" ]; then
     rm -f "${cloudflare_key_tmp}"
@@ -413,6 +436,24 @@ cleanup() {
   if [ -n "${cloudflare_key_publish_tmp}" ]; then
     rm -f "${cloudflare_key_publish_tmp}"
   fi
+  if [ -n "${staged_file_tmp}" ]; then
+    rm -f "${staged_file_tmp}"
+  fi
+}
+
+# write_staged_file publishes a world-readable managed file via a sibling temp
+# file and atomic rename, keeping staged_file_tmp tracked for cleanup on error.
+write_staged_file() {
+  staged_dest=$1
+  staged_fmt=$2
+  shift 2
+  staged_file_tmp=${staged_dest}${STAGING_SUFFIX}
+  install -d -m 0755 "$(dirname "${staged_dest}")"
+  # shellcheck disable=SC2059
+  printf "${staged_fmt}" "$@" > "${staged_file_tmp}"
+  chmod 0644 "${staged_file_tmp}"
+  mv -f "${staged_file_tmp}" "${staged_dest}"
+  staged_file_tmp=
 }
 
 require_supported_host() {
@@ -461,11 +502,13 @@ apt_get() {
 # repair may (re)write it; verify_cloudflared_candidate is what refuses a
 # version another repository offers.
 write_cloudflared_apt_pin() {
-  pin_staging_path=${CLOUDFLARED_APT_PREFERENCES_PATH}${STAGING_SUFFIX}
-  install -d -m 0755 "$(dirname "${CLOUDFLARED_APT_PREFERENCES_PATH}")"
-  printf '%s' "${CLOUDFLARED_APT_PREFERENCES}" > "${pin_staging_path}"
-  chmod 0644 "${pin_staging_path}"
-  mv -f "${pin_staging_path}" "${CLOUDFLARED_APT_PREFERENCES_PATH}"
+  write_staged_file "${CLOUDFLARED_APT_PREFERENCES_PATH}" '%s' "${CLOUDFLARED_APT_PREFERENCES}"
+}
+
+# write_cloudflared_pq_dropin publishes the strict PQ systemd drop-in without
+# modifying cloudflared.service, preserving host-customized base units.
+write_cloudflared_pq_dropin() {
+  write_staged_file "${CLOUDFLARED_PQ_DROPIN_PATH}" '%s' "${CLOUDFLARED_PQ_DROPIN}"
 }
 
 # cloudflared_versions_from_trusted_origin prints each version that only the
@@ -538,12 +581,8 @@ cloudflared_receipt_matches() {
 # record_cloudflared_receipt runs only after apt installed the verified
 # Cloudflare version, so the receipt never vouches for another build.
 record_cloudflared_receipt() {
-  receipt_staging_path=${CLOUDFLARED_RECEIPT}${STAGING_SUFFIX}
-  install -d -m 0755 "$(dirname "${CLOUDFLARED_RECEIPT}")"
   receipt_digest=$(cloudflared_binary_digest)
-  printf '%s %s\n' "${candidate_version}" "${receipt_digest}" > "${receipt_staging_path}"
-  chmod 0644 "${receipt_staging_path}"
-  mv -f "${receipt_staging_path}" "${CLOUDFLARED_RECEIPT}"
+  write_staged_file "${CLOUDFLARED_RECEIPT}" '%s %s\n' "${candidate_version}" "${receipt_digest}"
 }
 
 # verify_cloudflared_candidate keeps a connector only when it is above the
@@ -641,10 +680,7 @@ verify_cloudflared_apt_source() {
   # repository, so the rewrite cannot widen trust. Any other content still
   # stops the repair.
   if [ "${actual_source}" = "${CLOUDFLARED_LEGACY_APT_SOURCE}" ]; then
-    source_staging_path=${CLOUDFLARED_APT_SOURCE_PATH}${STAGING_SUFFIX}
-    printf '%s\n' "${CLOUDFLARED_APT_SOURCE}" > "${source_staging_path}"
-    chmod 0644 "${source_staging_path}"
-    mv -f "${source_staging_path}" "${CLOUDFLARED_APT_SOURCE_PATH}"
+    write_staged_file "${CLOUDFLARED_APT_SOURCE_PATH}" '%s\n' "${CLOUDFLARED_APT_SOURCE}"
     actual_source=$(cat "${CLOUDFLARED_APT_SOURCE_PATH}")
   fi
   if [ "${actual_source}" != "${CLOUDFLARED_APT_SOURCE}" ]; then
@@ -661,13 +697,26 @@ require_cloudflared_service_setup() {
     return 1
   fi
 }
+
+# Both provisioning and active repairs publish the strict PQ drop-in, reload
+# systemd, restart the connector, and verify live enforcement through one
+# sequence so ordering never drifts across flows.
+activate_cloudflared_service() {
+  write_cloudflared_pq_dropin
+  systemctl daemon-reload
+  # Restart even when enabled so the running connector loads the new binary and drop-in.
+  systemctl enable "${CLOUDFLARED_SERVICE}"
+  systemctl restart "${CLOUDFLARED_SERVICE}"
+  systemctl is-active "${CLOUDFLARED_SERVICE}"
+  check_cloudflared_post_quantum "${CLOUDFLARED_PROC_ROOT}" "${CLOUDFLARED_PQ_STARTUP_WAIT}"
+}
 `
 
 // scriptPreamble joins the pinned values, the connector helpers, and the
 // host-wide apt_update so install and repair refresh package lists with the
 // same lists-lock wait as every other managed-host script.
 func scriptPreamble() string {
-	return scriptHeader() + scriptHelpers + "\n" + hostplatform.APTUpdateShellFunction()
+	return scriptHeader() + scriptHelpers + checkPostQuantumHelper() + "\n" + hostplatform.APTUpdateShellFunction()
 }
 
 // scriptFooter keeps sourcing side-effect free.
@@ -686,6 +735,7 @@ func InstallScript(token string) string {
 main() {
   require_supported_host
   trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM PIPE
   install -d -m 0755 %[1]s %[2]s
   install -d -m 0700 %[3]s
   install_cloudflare_apt_key %[4]s
@@ -708,7 +758,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=exec
 User=%[6]s
 Group=%[6]s
 ExecStart=%[10]s --no-autoupdate tunnel run --token-file %[8]s
@@ -718,9 +768,7 @@ RestartSec=5s
 [Install]
 WantedBy=multi-user.target
 UNIT
-  systemctl daemon-reload
-  systemctl enable --now %[11]s
-  systemctl is-active %[11]s
+  activate_cloudflared_service
 }
 `,
 		path.Dir(cloudflareKeyringPath),
@@ -733,7 +781,6 @@ UNIT
 		cloudflaredTokenPath,
 		cloudflaredUnitPath,
 		cloudflaredBinaryPath,
-		cloudflaredServiceName,
 	) + scriptFooter
 }
 
@@ -754,13 +801,11 @@ const trustedReinstallSteps = `  if ! verify_cloudflared_minimum || ! cloudflare
 `
 
 // serviceRepairSteps is the repair for a connector that is meant to run: it
-// needs the provisioned unit and token, reinstalls when needed, and restarts
-// so the running process loads the new binary.
+// needs the provisioned unit and token, reinstalls when needed, ensures the
+// strict PQ systemd drop-in is in place without rewriting cloudflared.service,
+// reloads systemd, and restarts so the running process loads both.
 const serviceRepairSteps = `  require_cloudflared_service_setup
-` + trustedReinstallSteps + `  # Restart even when enabled so the running connector loads the new binary.
-  systemctl enable "${CLOUDFLARED_SERVICE}"
-  systemctl restart "${CLOUDFLARED_SERVICE}"
-  systemctl is-active "${CLOUDFLARED_SERVICE}"
+` + trustedReinstallSteps + `  activate_cloudflared_service
 `
 
 // UpgradeScript is the doctor repair for an outdated, untrusted, or stopped
@@ -775,6 +820,8 @@ func UpgradeScript() string {
 	return scriptPreamble() + `
 main() {
   require_supported_host
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM PIPE
 ` + serviceRepairSteps + `}
 ` + scriptFooter
 }
@@ -802,6 +849,8 @@ repair_dormant_cloudflared() {
 
 main() {
   require_supported_host
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM PIPE
   if ! host_state=$(cloudflared_host_state "${CLOUDFLARED_PACKAGE}" "${CLOUDFLARED_SERVICE}" "${CLOUDFLARED_BINARY}"); then
     printf '%s\n' "${host_state}" >&2
     return 1

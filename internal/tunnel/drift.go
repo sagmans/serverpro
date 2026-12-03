@@ -106,6 +106,8 @@ func PinRepairScript() string {
 	return scriptPreamble() + `
 main() {
   require_supported_host
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM PIPE
   write_cloudflared_apt_pin
   printf 'cloudflared apt pin written: %s\n' "${CLOUDFLARED_APT_PREFERENCES_PATH}"
 }
