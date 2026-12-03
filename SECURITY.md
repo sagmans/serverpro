@@ -464,14 +464,16 @@ without one get this secure default.
 
 ## Supply-chain verification
 
-The 2026-10-03 managed-tool review, refreshed 2026-10-22, 2026-10-30, and
-2026-11-20, selects stable releases at least seven days old, except explicitly
-approved fixes for disclosed vulnerabilities. On 2026-11-20 every pinned release
-passes the seven-day age gate (cutoff 2026-11-13); `WEB_SOURCES.md` records the
-evidence. The age threshold governs release selection. Signed apt candidates can
-be newer. Pi and Herdr are the exception: they install as the latest stable
-release from their vendor installers and have no age gate (see the Pi and Herdr
-items below).
+The 2026-10-03 managed-tool review, refreshed 2026-10-22, 2026-10-30,
+2026-11-20, and 2026-12-03, selects stable releases at least seven days old,
+except explicitly approved fixes for disclosed vulnerabilities or post-quantum
+hardening. On 2026-11-20 every pinned release passed the seven-day age gate
+(cutoff 2026-11-13); on 2026-12-03 Tailscale moved to `1.106.3` (published
+2026-12-02) under an owner-approved security exception for WireGuard ML-KEM-768
+hybrid key exchange (`WEB_SOURCES.md` records the evidence). The age threshold
+governs release selection. Signed apt candidates can be newer. Pi and Herdr are
+the exception: they install as the latest stable release from their vendor
+installers and have no age gate (see the Pi and Herdr items below).
 The 2026-11-20 refresh raises Tailscale to `1.104.7` (fixes `TS-2026-018`
 k8s-proxy header impersonation and rebuilds with Go `1.27.4` for
 `GO-2026-6859`), `ca-certificates` to `20260816ubuntu0.24.04.2` (synchronous
@@ -579,13 +581,14 @@ Bootstrap still saves them to disk before it runs them. The other tools:
 - Pi is an AI agent with shell execution. Installing it on a hardened host
   widens the admin-user trust boundary; enable the `pi` or `all` target only
   where that is intended.
-- Tailscale `1.104.7` first-boot and repair binaries are fetched only for
+- Tailscale `1.106.3` first-boot and repair binaries are fetched only for
   reviewed amd64 or arm64 architectures, checked against pinned SHA-256 digests,
   and extracted by exact member name. Unsupported architectures and mismatches
-  stop before install. Serverpro explicitly sets `GODEBUG=tlsmlkem=1` for
-  `tailscaled` to retain hybrid TLS negotiation. Live repair publishes each
-  verified file atomically and schedules the daemon restart after the Tailscale
-  SSH update command returns.
+  stop before install. Tailscale `1.106.3` enables WireGuard ML-KEM-768 hybrid
+  key exchange between supported peers, and serverpro explicitly sets
+  `GODEBUG=tlsmlkem=1` for `tailscaled` to retain hybrid TLS negotiation. Live
+  repair publishes each verified file atomically and schedules the daemon
+  restart after the Tailscale SSH update command returns.
 - Cloudflared's apt key is downloaded to a temporary file whose keyring must
   contain exactly one primary key with fingerprint
   `CC94B39C77AE7342A68B89628A682D308D4E5E73`. Missing, substituted, or additional

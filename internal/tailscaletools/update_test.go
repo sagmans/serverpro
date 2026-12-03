@@ -13,13 +13,13 @@ import (
 )
 
 func TestManifestPinsApprovedRelease(t *testing.T) {
-	if Version != "1.104.7" {
-		t.Fatalf("tailscale version = %q, want 1.104.7", Version)
+	if Version != "1.106.3" {
+		t.Fatalf("tailscale version = %q, want 1.106.3", Version)
 	}
-	if AMD64SHA256 != "e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c" {
+	if AMD64SHA256 != "ac5448a454988d2463aca4676ba90a930d4c810169c1fd691c20c046692435e2" {
 		t.Fatalf("amd64 digest = %q", AMD64SHA256)
 	}
-	if ARM64SHA256 != "d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484" {
+	if ARM64SHA256 != "d02e91069fcb8cb6031cfc00d406db240905adc2f89d5937bd6a5d402ef4f2cb" {
 		t.Fatalf("arm64 digest = %q", ARM64SHA256)
 	}
 	if RestartGrace < time.Second {
@@ -32,7 +32,7 @@ func TestCheckCommandRequiresClientDaemonAndServiceVersion(t *testing.T) {
 	for _, want := range []string{
 		"tailscale version --json",
 		"tailscale status --json",
-		`1.104.7`,
+		`1.106.3`,
 		"systemctl is-active tailscaled",
 	} {
 		if !strings.Contains(command, want) {
@@ -178,7 +178,7 @@ func TestUpdateScriptPreflightsCandidatesBeforeInstall(t *testing.T) {
 func TestUpdateScriptPinsArtifactsAndDelaysDaemonRestart(t *testing.T) {
 	script := UpdateScript()
 	for _, want := range []string{
-		"SERVERPRO_TAILSCALE_VERSION='1.104.7'",
+		"SERVERPRO_TAILSCALE_VERSION='1.106.3'",
 		AMD64SHA256,
 		ARM64SHA256,
 		"https://pkgs.tailscale.com/stable/",

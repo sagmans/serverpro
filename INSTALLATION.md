@@ -26,9 +26,12 @@ counterpart on DigitalOcean. Confirm current catalog availability before create.
 
 ### Managed tool baseline
 
-Reviewed 2026-11-20 (cutoff 2026-11-13). Every pinned stable release meets the
-seven-day age gate; `WEB_SOURCES.md` records the release dates, digests, and
-advisories. Node.js stays on the supported 24 LTS line with its bundled npm.
+Reviewed 2026-11-20 (cutoff 2026-11-13), with Tailscale updated 2026-12-03.
+Every pinned stable release meets the seven-day age gate except Tailscale
+`1.106.3`, which carries an owner-approved security exception for WireGuard
+ML-KEM-768 hybrid key exchange; `WEB_SOURCES.md` records the release dates,
+digests, and advisories. Node.js stays on the supported 24 LTS line with its
+bundled npm.
 
 Docker bootstrap prefers a signed apt Buildx package at or above its security
 floor. If neither the installed package nor candidate meets that floor, it
@@ -46,7 +49,7 @@ reviewed pins, integrity checks, and replacement lifecycle.
 
 | Tool | Supported version | Enforcement |
 | --- | --- | --- |
-| Tailscale | 1.104.7 | Exact client/daemon release and architecture-specific archive digest. |
+| Tailscale | 1.106.3 | Exact client/daemon release and architecture-specific archive digest. |
 | Git | 1:2.43.0-1ubuntu7.4 | Minimum Ubuntu package version. |
 | OpenSSH client | 1:9.6p1-3ubuntu13.20 | Minimum Ubuntu package version. |
 | Docker Engine / CLI | 29.9.3 | Minimum vendor package version `5:29.9.3-1~ubuntu.24.04~noble`. |

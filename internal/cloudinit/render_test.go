@@ -267,9 +267,9 @@ func TestRenderPinsAndVerifiesTailscaleArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"TAILSCALE_VERSION=1.104.7",
-		"e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c",
-		"d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484",
+		"TAILSCALE_VERSION=1.106.3",
+		"ac5448a454988d2463aca4676ba90a930d4c810169c1fd691c20c046692435e2",
+		"d02e91069fcb8cb6031cfc00d406db240905adc2f89d5937bd6a5d402ef4f2cb",
 		"tailscale_${TAILSCALE_VERSION}_${arch}.tgz",
 		"sha256sum -c",
 		"--no-same-owner",

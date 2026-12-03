@@ -1,12 +1,12 @@
 # Web Sources for serverpro
 
-Date: 2026-11-20 (VPS provider evaluation added 2026-12-01)
+Date: 2026-12-03 (VPS provider evaluation added 2026-12-01; PQC refresh 2026-12-03)
 Scope: provider-agnostic serverpro references
 
 Prefer official provider/API docs. If guides conflict with API references, trust
 API references.
 
-## Managed-tool review: 2026-10-03, refreshed through 2026-11-20
+## Managed-tool review: 2026-10-03, refreshed through 2026-12-03
 
 The normal cutoff is 2026-09-26 09:13:29 UTC: stable releases must be at least
 seven days old. Preserve Ubuntu 24.04 packages and Node.js 24 LTS. Keep npm
@@ -133,9 +133,16 @@ reviewed floors stop at `29.9.3`, `0.39.0`, `5.7.1`, and `2026.11.0` while
 accepting newer signed apt packages (the Noble index already serves cloudflared
 `2026.11.1`).
 
+Reviewed 2026-12-03: Tailscale moves to `1.106.3` (published 2026-12-02) under
+an owner-approved security exception to the seven-day release age gate. Release
+`1.106.3` adds post-quantum hybrid WireGuard handshakes using ML-KEM-768 (Noise
+IKhfs) while retaining the `TS-2026-013` through `TS-2026-018` and Go `1.27.4`
+(`GO-2026-6859`) fixes. Both official `pkgs.tailscale.com` Linux tarballs were
+independently downloaded and matched their published SHA-256 digests.
+
 | Updated tool | Selected release | Published (UTC) | Selection |
 | --- | --- | --- | --- |
-| Tailscale | 1.104.7 | 2026-11-12 | Normal age gate and security release; `TS-2026-018` + Go `1.27.4` (`GO-2026-6859`) |
+| Tailscale | 1.106.3 | 2026-12-02 | Owner-approved security exception to 7-day age gate (2026-12-03); WireGuard ML-KEM-768 hybrid KEX |
 | ca-certificates | 20260816ubuntu0.24.04.2 | 2026-11-02 | Normal age gate; synchronous hooks and stale temp bundle cleanup |
 | Docker Engine / CLI | 29.9.3 | 2026-11-03 | Normal age gate; keeps Go `CVE-2026-111943` rebuild |
 | containerd | 2.4.2-4 | 2026-11-12 | Normal age gate; Docker Noble `2.4` package revision |
@@ -194,6 +201,7 @@ Primary selection and security evidence:
 - <https://github.com/cloudflare/cloudflared/releases/tag/2026.11.0>
 - <https://github.com/tmux/tmux-builds/releases/tag/v3.8>
 - <https://github.com/sharkdp/fd/releases/tag/v10.5.2>
+- <https://github.com/tailscale/tailscale/releases/tag/v1.106.3>
 
 On 2026-11-20 the Docker repository contains Engine 29.9.3, containerd 2.4.2-4,
 Buildx 0.39.0, and Compose 5.7.1 on both architectures. Keep the reviewed
@@ -517,22 +525,24 @@ https://tailscale.com/docs/reference/linux-dns
 https://tailscale.com/docs/reference/faq/dns-resolv-conf
 https://tailscale.com/kb/1337/acl-syntax
 https://pkgs.tailscale.com/stable/
-https://github.com/tailscale/tailscale/releases/tag/v1.104.7
+https://github.com/tailscale/tailscale/releases/tag/v1.106.3
 https://tailscale.com/security-bulletins
-https://pkgs.tailscale.com/stable/tailscale_1.104.7_amd64.tgz.sha256
-https://pkgs.tailscale.com/stable/tailscale_1.104.7_arm64.tgz.sha256
+https://pkgs.tailscale.com/stable/tailscale_1.106.3_amd64.tgz.sha256
+https://pkgs.tailscale.com/stable/tailscale_1.106.3_arm64.tgz.sha256
 https://github.com/tailscale/tailscale/issues/20067
 ```
 
 Use: devices, keys, policy read, policy validate, policy update, and pinned
-first-boot/live-repair binaries. Reviewed 2026-11-20: stable release `1.104.7`,
-published 2026-11-12, passes the seven-day age gate, fixes `TS-2026-018`
-(k8s-proxy header impersonation), rebuilds with Go `1.27.4` (`GO-2026-6859`),
-and keeps the `TS-2026-013` through `TS-2026-017` fixes.
+first-boot/live-repair binaries. Reviewed 2026-12-03: stable release `1.106.3`,
+published 2026-12-02, approved by the owner as a security exception to the
+seven-day age gate for post-quantum hybrid WireGuard handshakes (ML-KEM-768 via
+Noise IKhfs), while keeping the `TS-2026-013` through `TS-2026-018` and Go
+`1.27.4` (`GO-2026-6859`) fixes. Both tarballs were downloaded independently
+and matched their published checksums:
 amd64 tarball SHA-256
-`e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c`;
+`ac5448a454988d2463aca4676ba90a930d4c810169c1fd691c20c046692435e2`;
 arm64 tarball SHA-256
-`d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484`.
+`d02e91069fcb8cb6031cfc00d406db240905adc2f89d5937bd6a5d402ef4f2cb`.
 Serverpro supplies `GODEBUG=tlsmlkem=1` to the systemd service independently
 from the artifact build default. Recheck the stable release, checksums,
 advisory state, and binary build setting together when rotating this pin.
