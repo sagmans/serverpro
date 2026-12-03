@@ -730,8 +730,8 @@ Use: connector install source, Ubuntu 24.04 package floor `2026.11.0`, strict
 post-quantum mode (`TUNNEL_POST_QUANTUM=true` via systemd drop-in
 `/etc/systemd/system/cloudflared.service.d/10-post-quantum.conf`, reviewed
 2026-12-03), and apt trust root. Package indexes and release reviewed
-2026-11-20 (floor raised from `2026.10.6` to `2026.11.0`, published 2026-11-12;
-noble index serves `2026.11.1`).
+2026-11-20 (floor raised from `2026.10.6` to `2026.11.0`, published
+2026-11-12; noble index serves `2026.11.1`).
 Earlier builds still trust eight eMudhra intermediate CAs whose private keys
 were compromised (`2026.10.2`), expose metrics debug endpoints (`2026.10.4`,
 VULN-176088), ship vulnerable go-chi (`2026.10.5`, VULN-183456) and go-jose
@@ -1261,6 +1261,18 @@ Published GNU/Linux SHA-256 values: amd64
 `98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e`; arm64
 `cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3` (`.tar.gz`).
 Authentication remains operator-owned.
+
+### GitHub SSH host keys
+
+```text
+https://api.github.com/meta
+https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+```
+
+Use: pinned GitHub SSH host keys written into managed-host `known_hosts`
+without live `ssh-keyscan`. Verified from `api.github.com/meta` on 2026-12-03:
+Ed25519 `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` and RSA 3072
+`SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s`.
 
 ### ripgrep
 

@@ -31,26 +31,31 @@ func gitIdentityFixture() (config.Config, state.State) {
 }
 
 func TestSetupGitAccountKeyGeneratesDefaultKeyAndAccountHostEntry(t *testing.T) {
-	r := &gitRemote{out: "ssh-ed25519 AAAATEST serverpro account key\n"}
+	r := &gitRemote{out: "ecdsa-sha2-nistp384 AAAATEST serverpro account key\n"}
 	cfg, st := gitIdentityFixture()
 	pub, err := SetupGitAccountKey(context.Background(), r, cfg, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(pub, "ssh-ed25519 AAAATEST") {
+	if !strings.HasPrefix(pub, "ecdsa-sha2-nistp384 AAAATEST") {
 		t.Fatalf("bad public key: %q", pub)
 	}
 	script := r.scripts[0]
 	for _, want := range []string{
-		"key_path=\"${ssh_dir}/id_ed25519\"",
-		"ssh-keygen -q -t ed25519 -N ''",
+		"key_name='id_ecdsa'",
+		"legacy_key_name='id_ed25519'",
+		`if [ ! -f "${ssh_dir}/${key_name}" ] && [ -f "${ssh_dir}/${legacy_key_name}" ]; then`,
+		`key_path="${ssh_dir}/${key_name}"`,
+		"ssh-keygen -q -t ecdsa -b 384 -N ''",
 		"chmod 0600 \"${key_path}\"",
-		"# serverpro github account access",
+		gitAccountSSHBlockMarker,
 		"Host github.com",
 		"HostName github.com",
-		"IdentityFile ~/.ssh/id_ed25519",
+		"IdentityFile ~/.ssh/${key_name}",
 		"IdentitiesOnly yes",
-		"github_ed25519_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'",
+		"github_ed25519_key='" + githubEd25519HostKey + "'",
+		"github_rsa_key='" + githubRSAHostKey + "'",
+		"SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s",
 		"add_known_host 'github.com'",
 		"cat \"${key_path}.pub\"",
 	} {
@@ -259,8 +264,41 @@ func TestSetupGitAccountKeyRequiresHost(t *testing.T) {
 
 func TestSetupGitAccountKeyRejectsUnexpectedOutput(t *testing.T) {
 	cfg, st := gitIdentityFixture()
-	if _, err := SetupGitAccountKey(context.Background(), &gitRemote{out: "private-key-material"}, cfg, st); err == nil {
-		t.Fatal("unexpected output should fail")
+	for _, bad := range []string{
+		"",
+		"private-key-material",
+		"ssh-ed25519 ",
+		"ecdsa-sha2-nistp256 AAAATEST unsupported-curve\n",
+		"ssh-ed25519 not!base64\n",
+		"ssh-ed25519  AAAATEST extra-space\n",
+		"ssh-ed25519 AAAATEST line1\nssh-ed25519 AAAATEST line2\n",
+		"ecdsa-sha2-nistp384 AAAATEST \x1b[31mcomment\n",
+	} {
+		if _, err := SetupGitAccountKey(context.Background(), &gitRemote{out: bad}, cfg, st); err == nil {
+			t.Fatalf("unexpected output %q should fail", bad)
+		}
+	}
+}
+
+func TestGitKeySetupAcceptsAllApprovedSSHKeyTypes(t *testing.T) {
+	cfg, st := gitIdentityFixture()
+	for _, raw := range []string{
+		"ecdsa-sha2-nistp384 AAAATEST serverpro key\n",
+		"ssh-rsa AAAATEST serverpro key\n",
+		"ssh-ed25519 AAAATEST serverpro key\n",
+		"ssh-mldsa44-ed25519 AAAATEST serverpro key\n",
+		"ecdsa-sha2-nistp384 AAAATEST\n",
+	} {
+		want := strings.TrimSpace(raw)
+		if got, err := SetupGitAccountKey(context.Background(), &gitRemote{out: raw}, cfg, st); err != nil || got != want {
+			t.Fatalf("SetupGitAccountKey(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+		if got, err := SetupGitSigningKey(context.Background(), &gitRemote{out: raw}, cfg, st); err != nil || got != want {
+			t.Fatalf("SetupGitSigningKey(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+		if got, err := GenerateGitDeployKey(context.Background(), &gitRemote{out: raw}, cfg, st, "git@github.com:example/app.git"); err != nil || got != want {
+			t.Fatalf("GenerateGitDeployKey(%q) = %q, %v; want %q", raw, got, err, want)
+		}
 	}
 }
 
@@ -307,19 +345,34 @@ func TestConfigureGitIdentityRequiresIdentity(t *testing.T) {
 	}
 }
 
+func TestManagedSigningKeyNamesOrderAndImmutability(t *testing.T) {
+	names := ManagedSigningKeyNames()
+	if len(names) != 2 || names[0] != managedSigningKeyName || names[1] != legacyManagedSigningKeyName {
+		t.Fatalf("ManagedSigningKeyNames() = %v, want [%s %s]", names, managedSigningKeyName, legacyManagedSigningKeyName)
+	}
+	names[0] = "mutated"
+	if fresh := ManagedSigningKeyNames(); fresh[0] != managedSigningKeyName {
+		t.Fatalf("ManagedSigningKeyNames() shared backing slice: %v", fresh)
+	}
+}
+
 func TestSetupGitSigningKeyConfiguresSSHSigning(t *testing.T) {
-	r := &gitRemote{out: "ssh-ed25519 AAAASIGN serverpro signing key\n"}
+	r := &gitRemote{out: "ecdsa-sha2-nistp384 AAAASIGN serverpro signing key\n"}
 	cfg, st := gitIdentityFixture()
 	pub, err := SetupGitSigningKey(context.Background(), r, cfg, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(pub, "ssh-ed25519 AAAASIGN") {
+	if !strings.HasPrefix(pub, "ecdsa-sha2-nistp384 AAAASIGN") {
 		t.Fatalf("bad public key: %q", pub)
 	}
 	script := r.scripts[0]
 	for _, want := range []string{
-		"key_path=\"${ssh_dir}/id_ed25519_sign\"",
+		"key_name='id_ecdsa_sign'",
+		"legacy_key_name='id_ed25519_sign'",
+		`if [ ! -f "${ssh_dir}/${key_name}" ] && [ -f "${ssh_dir}/${legacy_key_name}" ]; then`,
+		`key_path="${ssh_dir}/${key_name}"`,
+		"ssh-keygen -q -t ecdsa -b 384 -N ''",
 		"git_config gpg.format ssh",
 		"git_config user.signingkey \"${key_path}.pub\"",
 		"git_config commit.gpgsign true",

@@ -10,21 +10,21 @@ import (
 )
 
 func TestGenerateGitDeployKeyCreatesPerRepoTargetUserKeyWithoutPrintingPrivateMaterial(t *testing.T) {
-	r := &gitRemote{out: "ssh-ed25519 AAAATEST serverpro deploy key\n"}
+	r := &gitRemote{out: "ecdsa-sha2-nistp384 AAAATEST serverpro deploy key\n"}
 	cfg := config.Example("prod")
 	st := state.State{Tailscale: state.TailscaleState{Name: "prod-01"}}
 	pub, err := GenerateGitDeployKey(context.Background(), r, cfg, st, "git@github.com:example/example-app.git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(pub, "ssh-ed25519 AAAATEST") {
+	if !strings.HasPrefix(pub, "ecdsa-sha2-nistp384 AAAATEST") {
 		t.Fatalf("bad public key: %q", pub)
 	}
 	script := r.scripts[0]
 	for _, want := range []string{
 		"serverpro_deploy_key_example_example-app",
 		"serverpro deploy key example/example-app",
-		"ssh-keygen -q -t ed25519 -N ''",
+		"ssh-keygen -q -t ecdsa -b 384 -N ''",
 		"cat \"${key_path}.pub\"",
 		"# serverpro git deploy access example/example-app",
 		"Host serverpro-github-example-example-app",
@@ -34,8 +34,10 @@ func TestGenerateGitDeployKeyCreatesPerRepoTargetUserKeyWithoutPrintingPrivateMa
 		"env HOME=\"${TARGET_HOME}\" git config --global --replace-all",
 		"url.git@serverpro-github-example-example-app:example/example-app.git.insteadOf",
 		"git@github.com:example/example-app.git",
-		"github_ed25519_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'",
+		"github_ed25519_key='" + githubEd25519HostKey + "'",
+		"github_rsa_key='" + githubRSAHostKey + "'",
 		"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+		"SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s",
 		"add_known_host '[ssh.github.com]:443'",
 	} {
 		if !strings.Contains(script, want) {

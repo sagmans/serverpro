@@ -121,6 +121,13 @@ default.
   stdin config instead of the command line.
   Server-side SSH signing keys live on the host: any process running as the
   admin user can sign commits, an accepted boundary for single-admin servers.
+  Newly generated account, signing, and deploy SSH keys default to ECDSA P-384
+  while preserving existing `id_ed25519*` keys on already-provisioned hosts;
+  public-key validation accepts single-line `ecdsa-sha2-nistp384`, `ssh-rsa`,
+  `ssh-ed25519`, and `ssh-mldsa44-ed25519` keys. Managed `known_hosts` pins
+  GitHub's published Ed25519 and 3072-bit RSA host keys without live key scans,
+  and doctor verifies that `user.signingkey` resolves to a readable `.pub` file
+  inside the admin user's `~/.ssh/`.
 - Current selectable ingress modes are `none` and `cloudflare-tunnel`.
 - Cloudflare tunnel lifecycle can create or adopt an account tunnel. Ingress
   route commands record pending local metadata only; routes are not made

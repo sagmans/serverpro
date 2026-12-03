@@ -3,7 +3,6 @@ package lifecycle
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/sagmans/serverpro/internal/config"
@@ -23,8 +22,8 @@ func GenerateGitDeployKey(ctx context.Context, r remote.Runner, cfg config.Confi
 	if err != nil {
 		return "", fmt.Errorf("generate Git deploy key: %w", err)
 	}
-	publicKey := strings.TrimSpace(out)
-	if !strings.HasPrefix(publicKey, "ssh-ed25519 ") {
+	publicKey, ok := parseSSHPublicKey(out)
+	if !ok {
 		return "", fmt.Errorf("generate Git deploy key: unexpected public key output")
 	}
 	return publicKey, nil

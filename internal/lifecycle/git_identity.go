@@ -40,8 +40,8 @@ func SetupGitAccountKey(ctx context.Context, r remote.Runner, cfg config.Config,
 	if err != nil {
 		return "", fmt.Errorf("generate GitHub account key: %w", err)
 	}
-	publicKey := strings.TrimSpace(out)
-	if !strings.HasPrefix(publicKey, "ssh-ed25519 ") {
+	publicKey, ok := parseSSHPublicKey(out)
+	if !ok {
 		return "", fmt.Errorf("generate GitHub account key: unexpected public key output")
 	}
 	return publicKey, nil
@@ -87,8 +87,8 @@ func SetupGitSigningKey(ctx context.Context, r remote.Runner, cfg config.Config,
 	if err != nil {
 		return "", fmt.Errorf("generate git signing key: %w", err)
 	}
-	publicKey := strings.TrimSpace(out)
-	if !strings.HasPrefix(publicKey, "ssh-ed25519 ") {
+	publicKey, ok := parseSSHPublicKey(out)
+	if !ok {
 		return "", fmt.Errorf("generate git signing key: unexpected public key output")
 	}
 	return publicKey, nil

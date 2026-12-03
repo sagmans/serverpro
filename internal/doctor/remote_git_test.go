@@ -46,10 +46,13 @@ func TestGitIdentityCommandsRunAsAdminUser(t *testing.T) {
 		}
 	}
 	signing := gitSigningReadCommand("deploy")
-	for _, want := range []string{"gpg.format", "user.signingkey", "id_ed25519_sign.pub", "commit.gpgsign"} {
+	for _, want := range []string{"gpg.format", "user.signingkey", ".ssh", ".pub", "commit.gpgsign"} {
 		if !strings.Contains(signing, want) {
 			t.Fatalf("signing read command missing %q: %s", want, signing)
 		}
+	}
+	if strings.Contains(signing, "id_ed25519_sign.pub") {
+		t.Fatalf("signing read command should not hardcode id_ed25519_sign.pub: %s", signing)
 	}
 	auth := githubSSHAuthReadCommand("deploy")
 	for _, want := range []string{"BatchMode=yes", "successfully authenticated"} {
@@ -93,30 +96,94 @@ func TestGitIdentityReadAndFixCommandsEnforceExactIntent(t *testing.T) {
 
 func TestGitSigningReadAndFixCommandsEnforceExactIntent(t *testing.T) {
 	fixture := newDoctorGitCommandFixture(t)
+	fixture.writeSSHFile(t, "id_ecdsa_sign.pub", "ecdsa-sha2-nistp384 AAAATEST signing key\n")
 	if err := fixture.run(gitSigningFixCommand("deploy")); err != nil {
 		t.Fatalf("signing fix failed: %v", err)
 	}
 	if err := fixture.run(gitSigningReadCommand("deploy")); err != nil {
 		t.Fatalf("exact signing intent rejected: %v", err)
 	}
+	outsidePub := filepath.Join(t.TempDir(), "outside.pub")
+	if err := os.WriteFile(outsidePub, []byte("ssh-ed25519 AAAATEST outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture.writeSSHFile(t, "id_ecdsa_sign", "private-key-placeholder\n")
+	fixture.writeSSHFile(t, "empty.pub", "")
+	fixture.writeSSHFile(t, filepath.Join("sub", "nested.pub"), "ssh-ed25519 AAAATEST nested\n")
+	if err := os.Symlink(outsidePub, filepath.Join(fixture.home, ".ssh", "escape.pub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(fixture.home, ".ssh", "id_ecdsa_sign"), filepath.Join(fixture.home, ".ssh", "priv-link.pub")); err != nil {
+		t.Fatal(err)
+	}
 	for _, drift := range []struct {
+		name  string
 		key   string
 		value string
 	}{
-		{key: "gpg.format", value: "openpgp"},
-		{key: "user.signingkey", value: "/tmp/wrong.pub"},
-		{key: "commit.gpgsign", value: "false"},
+		{name: "gpg.format", key: "gpg.format", value: "openpgp"},
+		{name: "outside-path", key: "user.signingkey", value: outsidePub},
+		{name: "traversal", key: "user.signingkey", value: fixture.home + "/.ssh/../wrong.pub"},
+		{name: "nested-subdir", key: "user.signingkey", value: filepath.Join(fixture.home, ".ssh", "sub", "nested.pub")},
+		{name: "non-pub-file", key: "user.signingkey", value: filepath.Join(fixture.home, ".ssh", "id_ecdsa_sign")},
+		{name: "missing-pub", key: "user.signingkey", value: filepath.Join(fixture.home, ".ssh", "missing.pub")},
+		{name: "empty-pub", key: "user.signingkey", value: filepath.Join(fixture.home, ".ssh", "empty.pub")},
+		{name: "symlink-escape", key: "user.signingkey", value: filepath.Join(fixture.home, ".ssh", "escape.pub")},
+		{name: "symlink-to-private", key: "user.signingkey", value: filepath.Join(fixture.home, ".ssh", "priv-link.pub")},
+		{name: "commit.gpgsign", key: "commit.gpgsign", value: "false"},
 	} {
-		t.Run(drift.key, func(t *testing.T) {
+		t.Run(drift.name, func(t *testing.T) {
 			fixture.gitConfig(t, drift.key, drift.value)
 			if err := fixture.run(gitSigningReadCommand("deploy")); err == nil {
-				t.Fatalf("%s drift passed doctor", drift.key)
+				t.Fatalf("%s drift (%s=%q) passed doctor", drift.name, drift.key, drift.value)
 			}
 			if err := fixture.run(gitSigningFixCommand("deploy")); err != nil {
 				t.Fatalf("signing repair failed: %v", err)
 			}
+			if err := fixture.run(gitSigningReadCommand("deploy")); err != nil {
+				t.Fatalf("signing read after repair failed: %v", err)
+			}
 		})
 	}
+}
+
+func TestGitSigningAcceptsLegacyCustomAndTildeKeysAndFailsClosedWithoutKey(t *testing.T) {
+	t.Run("legacy-ed25519-key", func(t *testing.T) {
+		fixture := newDoctorGitCommandFixture(t)
+		fixture.writeSSHFile(t, "id_ed25519_sign.pub", "ssh-ed25519 AAAATEST legacy signing\n")
+		if err := fixture.run(gitSigningFixCommand("deploy")); err != nil {
+			t.Fatalf("legacy signing fix failed: %v", err)
+		}
+		if err := fixture.run(gitSigningReadCommand("deploy")); err != nil {
+			t.Fatalf("legacy signing read failed: %v", err)
+		}
+	})
+
+	t.Run("custom-pub-key-and-tilde-path", func(t *testing.T) {
+		fixture := newDoctorGitCommandFixture(t)
+		fixture.writeSSHFile(t, "id_mldsa44_sign.pub", "ssh-mldsa44-ed25519 AAAATEST pq signing\n")
+		fixture.gitConfig(t, "gpg.format", "ssh")
+		fixture.gitConfig(t, "user.signingkey", "~/.ssh/id_mldsa44_sign.pub")
+		fixture.gitConfig(t, "commit.gpgsign", "true")
+		if err := fixture.run(gitSigningReadCommand("deploy")); err != nil {
+			t.Fatalf("tilde custom signing key rejected: %v", err)
+		}
+		fixture.gitConfig(t, "commit.gpgsign", "false")
+		if err := fixture.run(gitSigningFixCommand("deploy")); err != nil {
+			t.Fatalf("fix with custom signing key failed: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(fixture.home, "user.signingkey"))
+		if err != nil || strings.TrimSpace(string(got)) != "~/.ssh/id_mldsa44_sign.pub" {
+			t.Fatalf("fix clobbered custom user.signingkey = %q, %v", got, err)
+		}
+	})
+
+	t.Run("missing-all-keys-fails-fix", func(t *testing.T) {
+		fixture := newDoctorGitCommandFixture(t)
+		if err := fixture.run(gitSigningFixCommand("deploy")); err == nil {
+			t.Fatal("fix succeeded with no readable signing key in ~/.ssh")
+		}
+	})
 }
 
 func TestGitIdentityFixCommandPreservesFirstFailure(t *testing.T) {
@@ -182,5 +249,17 @@ func (f doctorGitCommandFixture) gitConfig(t *testing.T, key, value string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(f.home, key), []byte(value+"\n"), 0o600); err != nil {
 		t.Fatalf("set fixture value %s: %v", key, err)
+	}
+}
+
+// writeSSHFile seeds a file beneath the fixture admin's .ssh directory.
+func (f doctorGitCommandFixture) writeSSHFile(t *testing.T, rel, content string) {
+	t.Helper()
+	path := filepath.Join(f.home, ".ssh", rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write fixture ssh file %s: %v", rel, err)
 	}
 }

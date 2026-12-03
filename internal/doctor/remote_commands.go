@@ -183,16 +183,52 @@ func sshdUnitsFixCommand() string {
 		"fi"
 }
 
-const gitSigningPublicKeyRelativePath = ".ssh/id_ed25519_sign.pub"
+const (
+	gitSigningSSHSubdir       = ".ssh"
+	gitSigningPublicKeySuffix = ".pub"
+)
 
-// gitUserConfigCommand resolves the admin home once because repeated command
-// fragments previously let shell list separators mask earlier failures.
+// gitSigningKeyValidatorScript defines direct_pub_in_dir and
+// valid_git_signing_key so read and fix share one containment rule:
+// user.signingkey must name a readable non-empty regular .pub file directly
+// inside $home/.ssh/ (with optional leading ~/ expanded to $home/), rejecting
+// traversal, subdirectories, and symlinks resolving outside $home/.ssh/ or to
+// a non-.pub target. It relies on $home and as_user defined by
+// gitUserConfigCommand.
+const gitSigningKeyValidatorScript = `direct_pub_in_dir() {
+  case "$2" in
+    "$1/"*` + gitSigningPublicKeySuffix + `) ;;
+    *) return 1 ;;
+  esac
+  case "${2#"$1/"}" in
+    ''|'` + gitSigningPublicKeySuffix + `'|*/*) return 1 ;;
+  esac
+}
+valid_git_signing_key() {
+  key="$1"
+  tilde_prefix='~/'
+  case "$key" in
+    "$tilde_prefix"*) key="$home/${key#"$tilde_prefix"}" ;;
+  esac
+  ssh_dir="$home/` + gitSigningSSHSubdir + `"
+  direct_pub_in_dir "$ssh_dir" "$key" || return 1
+  as_user test -f "$key" -a -r "$key" -a -s "$key" || return 1
+  real_ssh_dir="$(readlink -f "$ssh_dir")" || return 1
+  real_key="$(readlink -f "$key")" || return 1
+  direct_pub_in_dir "$real_ssh_dir" "$real_key"
+}
+`
+
+// gitUserConfigCommand resolves the admin home once and provides as_user and
+// git_config helpers because repeated command fragments previously let shell
+// list separators mask earlier failures.
 func gitUserConfigCommand(user, body string) string {
 	quotedUser := shell.Quote(user)
 	return "set -eu\n" +
 		"home=\"$(getent passwd " + quotedUser + " | cut -d: -f6)\"\n" +
 		"test -n \"$home\"\n" +
-		"git_config() { runuser -u " + quotedUser + " -- env HOME=\"$home\" git config --global \"$@\"; }\n" +
+		"as_user() { runuser -u " + quotedUser + " -- \"$@\"; }\n" +
+		"git_config() { as_user env HOME=\"$home\" git config --global \"$@\"; }\n" +
 		body
 }
 
@@ -210,15 +246,33 @@ func gitIdentityFixCommand(user string, identity config.GitIdentity) string {
 
 func gitSigningReadCommand(user string) string {
 	return gitUserConfigCommand(user,
-		"test \"$(git_config --get gpg.format)\" = ssh\n"+
-			"test \"$(git_config --get user.signingkey)\" = \"$home/"+gitSigningPublicKeyRelativePath+"\"\n"+
+		gitSigningKeyValidatorScript+
+			"test \"$(git_config --get gpg.format)\" = ssh\n"+
+			"signingkey=\"$(git_config --get user.signingkey)\"\n"+
+			"valid_git_signing_key \"$signingkey\"\n"+
 			"test \"$(git_config --get commit.gpgsign)\" = true")
 }
 
 func gitSigningFixCommand(user string) string {
+	var candidates strings.Builder
+	for _, name := range lifecycle.ManagedSigningKeyNames() {
+		candidates.WriteString(` "$home/"` + shell.Quote(gitSigningSSHSubdir+"/"+name+gitSigningPublicKeySuffix))
+	}
 	return gitUserConfigCommand(user,
-		"git_config gpg.format ssh\n"+
-			"git_config user.signingkey \"$home/"+gitSigningPublicKeyRelativePath+"\"\n"+
+		gitSigningKeyValidatorScript+
+			"signingkey=\"$(git_config --get user.signingkey 2>/dev/null || true)\"\n"+
+			"if ! valid_git_signing_key \"$signingkey\"; then\n"+
+			"  signingkey=''\n"+
+			"  for candidate in"+candidates.String()+"; do\n"+
+			"    if valid_git_signing_key \"$candidate\"; then signingkey=\"$candidate\"; break; fi\n"+
+			"  done\n"+
+			"fi\n"+
+			"if [ -z \"$signingkey\" ]; then\n"+
+			"  echo 'no readable git signing public key in ~/.ssh' >&2\n"+
+			"  exit 1\n"+
+			"fi\n"+
+			"git_config gpg.format ssh\n"+
+			"git_config user.signingkey \"$signingkey\"\n"+
 			"git_config commit.gpgsign true")
 }
 

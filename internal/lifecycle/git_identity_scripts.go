@@ -7,22 +7,40 @@ import (
 	"github.com/sagmans/serverpro/internal/shell"
 )
 
-// githubEd25519HostKey is GitHub's published host key; pinning it avoids
-// trusting a live key scan that would accept a MITM key on first connect.
-const githubEd25519HostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+const (
+	// githubEd25519HostKey and githubRSAHostKey are GitHub's published SSH
+	// host keys from https://api.github.com/meta. Pinning both avoids trusting
+	// a live key scan while letting OpenSSH clients negotiate either RSA
+	// (3072-bit) or Ed25519 host verification without TOFU prompts.
+	// Fingerprints:
+	//   Ed25519:  SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+	//   RSA 3072: SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s
+	githubEd25519HostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+	githubRSAHostKey     = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk="
+
+	// gitAccountSSHBlockMarker delimits the managed GitHub account stanza in
+	// ~/.ssh/config so selection and rotation operate on one canonical marker.
+	gitAccountSSHBlockMarker = "# serverpro github account access"
+)
 
 func githubKnownHostsScript(hosts ...string) string {
 	var b strings.Builder
 	b.WriteString("github_ed25519_key='" + githubEd25519HostKey + "'\n")
-	b.WriteString(`add_known_host() {
+	b.WriteString("github_rsa_key='" + githubRSAHostKey + "'\n")
+	b.WriteString(`add_known_host_key() {
   host_entry=$1
-  known_host_line="${host_entry} ${github_ed25519_key}"
+  host_key=$2
+  known_host_line="${host_entry} ${host_key}"
   if ! grep -Fxq "${known_host_line}" "${known_hosts_path}"; then
     printf '%s\n' "${known_host_line}" >>"${known_hosts_path}"
   fi
 }
+add_known_host() {
+  add_known_host_key "$1" "${github_ed25519_key}"
+  add_known_host_key "$1" "${github_rsa_key}"
+}
 `)
-	b.WriteString("# GitHub-published Ed25519 host key, fingerprint SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU.\n")
+	b.WriteString("# GitHub-published host keys: Ed25519 SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU, RSA 3072 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s.\n")
 	for _, host := range hosts {
 		b.WriteString("add_known_host '" + host + "'\n")
 	}
@@ -45,9 +63,24 @@ fi
 `
 }
 
-func ed25519KeyConvergenceScript(comment string) string {
+// managedKeySelectionScript selects preferredName for newly provisioned hosts
+// while keeping legacyName on already-provisioned hosts that still hold it.
+func managedKeySelectionScript(preferredName, legacyName string) string {
+	return `key_name=` + shell.Quote(preferredName) + `
+legacy_key_name=` + shell.Quote(legacyName) + `
+if [ ! -f "${ssh_dir}/${key_name}" ] && [ -f "${ssh_dir}/${legacy_key_name}" ]; then
+  key_name=${legacy_key_name}
+fi
+key_path="${ssh_dir}/${key_name}"
+`
+}
+
+// sshKeyConvergenceScript creates an ECDSA P-384 key when key_path is absent,
+// or preserves an existing key (such as an already-provisioned Ed25519 key)
+// and regenerates a missing .pub file from it.
+func sshKeyConvergenceScript(comment string) string {
 	return `if [ ! -f "${key_path}" ]; then
-  runuser -u "${TARGET_USER}" -- ssh-keygen -q -t ed25519 -N '' -C ` + shell.Quote(comment) + ` -f "${key_path}"
+  runuser -u "${TARGET_USER}" -- ssh-keygen -q -t ` + managedSSHKeyAlgorithm + ` -b ` + managedSSHKeyBits + ` -N '' -C ` + shell.Quote(comment) + ` -f "${key_path}"
 elif [ ! -f "${key_path}.pub" ]; then
   runuser -u "${TARGET_USER}" -- sh -c 'ssh-keygen -y -f "$1" >"$1.pub"' sh "${key_path}"
 fi
@@ -57,34 +90,132 @@ chmod 0644 "${key_path}.pub"
 `
 }
 
-func gitAccountKeyScript(user string, deployRepo *githubSSHRepo) string {
-	deployCleanup := ""
-	if deployRepo != nil {
-		deployCleanup = gitDeployAccessCleanupScript(*deployRepo)
-	}
-	return targetUserHomeScript(user) + `
-ssh_dir="${TARGET_HOME}/.ssh"
-key_path="${ssh_dir}/id_ed25519"
-config_path="${ssh_dir}/config"
-known_hosts_path="${ssh_dir}/known_hosts"
-install -d -m 0700 -o "${TARGET_USER}" -g "${TARGET_GID}" "${ssh_dir}"
-` + ed25519KeyConvergenceScript("serverpro account key "+user) + `touch "${config_path}" "${known_hosts_path}"
-chown "${TARGET_USER}:${TARGET_GID}" "${config_path}" "${known_hosts_path}"
-chmod 0600 "${config_path}"
-chmod 0644 "${known_hosts_path}"
-` + deployCleanup + `marker='# serverpro github account access'
-if ! grep -Fxq "${marker}" "${config_path}"; then
+// gitAccountBlockHelper defines managed_account_block, a single
+// stanza-bounded parser for both reading and rewriting the managed GitHub
+// account block in ~/.ssh/config. With no argument it prints the block's
+// IdentityFile (or nothing when the block is absent); with a replacement path
+// it emits the full config with that IdentityFile substituted. Both modes fail
+// closed on duplicate markers, missing "Host github.com", blank lines,
+// comments, column-0 or indented Host/Match directives, non-canonical
+// IdentityFile variants, empty IdentityFile values, or != 1 IdentityFile entry.
+const gitAccountBlockHelper = `managed_account_block() {
+  new_identity=${1:-}
+  if [ -z "${new_identity}" ] && [ ! -f "${config_path}" ]; then
+    return 0
+  fi
+  awk -v marker="${marker}" -v new_id="${new_identity}" '
+    BEGIN { rewrite = (new_id != "") }
+    {
+      out = $0
+      if ($0 == marker) {
+        blocks++
+        if (blocks > 1 || in_block) { bad = 1; exit 1 }
+        in_block = 1
+        expect_host = 1
+        id_count = 0
+      } else if (in_block && expect_host) {
+        if ($0 != "Host github.com") { bad = 1; exit 1 }
+        expect_host = 0
+      } else if (in_block) {
+        if ($0 == "  IdentitiesOnly yes") {
+          if (id_count != 1) { bad = 1; exit 1 }
+          in_block = 0
+        } else if ($0 == "" || $0 ~ /^[^[:space:]]/ || $0 ~ /^[[:space:]]*#/ || tolower($1) ~ /^(host|match)(=|$)/) {
+          bad = 1; exit 1
+        } else if ($0 ~ /^  IdentityFile /) {
+          id_count++
+          identity = substr($0, 16)
+          if (identity ~ /^[[:space:]]*$/) { bad = 1; exit 1 }
+          out = "  IdentityFile " new_id
+        } else if (tolower($1) ~ /^identityfile(=|$)/) {
+          bad = 1; exit 1
+        }
+      }
+      if (rewrite) print out
+    }
+    END {
+      if (bad || in_block || blocks > 1 || (blocks == 1 && id_count != 1)) exit 1
+      if (rewrite) {
+        if (blocks != 1) exit 1
+      } else if (blocks == 1) {
+        print identity
+      }
+    }
+  ' "${config_path}"
+}
+
+read_managed_account_identity() {
+  if ! managed_identity="$(managed_account_block)"; then
+    echo 'managed GitHub account SSH block is incomplete; refusing account key setup' >&2
+    exit 1
+  fi
+}
+`
+
+// gitAccountKeySelectionScript validates any existing managed block before
+// mutation, composes on managedKeySelectionScript, and preserves a pinned
+// legacy key when it still exists alongside an unrelated new key.
+func gitAccountKeySelectionScript() string {
+	return gitAccountBlockHelper + `read_managed_account_identity
+` + managedKeySelectionScript(managedAccountKeyName, legacyManagedAccountKeyName) + `if [ "${managed_identity}" = "~/.ssh/${legacy_key_name}" ] && [ -f "${ssh_dir}/${legacy_key_name}" ]; then
+  key_name=${legacy_key_name}
+  key_path="${ssh_dir}/${key_name}"
+fi
+`
+}
+
+// gitAccountConfigConvergenceScript appends the managed GitHub SSH block when
+// absent, skips rewriting when it already targets key_name, or stages and
+// atomically renames a sibling file in ~/.ssh when rotating to a new key.
+const gitAccountConfigConvergenceScript = `if [ -z "${managed_identity}" ]; then
   cat >>"${config_path}" <<EOF
 
 ${marker}
 Host github.com
   HostName github.com
   User git
-  IdentityFile ~/.ssh/id_ed25519
+  IdentityFile ~/.ssh/${key_name}
   IdentitiesOnly yes
 EOF
+elif [ "${managed_identity}" != "~/.ssh/${key_name}" ]; then
+  account_config_tmp="$(mktemp "${config_path}.serverpro.XXXXXX")"
+  if ! managed_account_block "~/.ssh/${key_name}" >"${account_config_tmp}"; then
+    rm -f "${account_config_tmp}"
+    account_config_tmp=
+    echo 'managed GitHub account SSH block is incomplete; refusing config update' >&2
+    exit 1
+  fi
+  chmod 0600 "${account_config_tmp}"
+  chown "${TARGET_USER}:${TARGET_GID}" "${account_config_tmp}"
+  mv -f "${account_config_tmp}" "${config_path}"
+  account_config_tmp=
 fi
-` + githubKnownHostsScript("github.com") + `
+`
+
+func gitAccountKeyScript(user string, deployRepo *githubSSHRepo) string {
+	deployCleanup := ""
+	if deployRepo != nil {
+		deployCleanup = gitDeployAccessCleanupScript(*deployRepo) + "read_managed_account_identity\n"
+	}
+	return targetUserHomeScript(user) + `
+ssh_dir="${TARGET_HOME}/.ssh"
+config_path="${ssh_dir}/config"
+known_hosts_path="${ssh_dir}/known_hosts"
+marker=` + shell.Quote(gitAccountSSHBlockMarker) + `
+account_config_tmp=
+cleanup_account_config() {
+  if [ -n "${account_config_tmp}" ]; then
+    rm -f "${account_config_tmp}"
+  fi
+}
+trap cleanup_account_config EXIT
+trap 'exit 1' HUP INT TERM PIPE
+` + gitAccountKeySelectionScript() + `install -d -m 0700 -o "${TARGET_USER}" -g "${TARGET_GID}" "${ssh_dir}"
+` + sshKeyConvergenceScript("serverpro account key "+user) + `touch "${config_path}" "${known_hosts_path}"
+chown "${TARGET_USER}:${TARGET_GID}" "${config_path}" "${known_hosts_path}"
+chmod 0600 "${config_path}"
+chmod 0644 "${known_hosts_path}"
+` + deployCleanup + gitAccountConfigConvergenceScript + githubKnownHostsScript("github.com") + `
 chown "${TARGET_USER}:${TARGET_GID}" "${known_hosts_path}"
 chmod 0644 "${known_hosts_path}"
 cat "${key_path}.pub"
@@ -114,9 +245,8 @@ func gitIdentityScript(user string, identity config.GitIdentity) string {
 func gitSigningKeyScript(user string) string {
 	return targetUserHomeScript(user) + `
 ssh_dir="${TARGET_HOME}/.ssh"
-key_path="${ssh_dir}/id_ed25519_sign"
-install -d -m 0700 -o "${TARGET_USER}" -g "${TARGET_GID}" "${ssh_dir}"
-` + ed25519KeyConvergenceScript("serverpro signing key "+user) + `git_config() { runuser -u "${TARGET_USER}" -- env HOME="${TARGET_HOME}" git config --global "$@"; }
+` + managedKeySelectionScript(managedSigningKeyName, legacyManagedSigningKeyName) + `install -d -m 0700 -o "${TARGET_USER}" -g "${TARGET_GID}" "${ssh_dir}"
+` + sshKeyConvergenceScript("serverpro signing key "+user) + `git_config() { runuser -u "${TARGET_USER}" -- env HOME="${TARGET_HOME}" git config --global "$@"; }
 git_config gpg.format ssh
 git_config user.signingkey "${key_path}.pub"
 git_config commit.gpgsign true
