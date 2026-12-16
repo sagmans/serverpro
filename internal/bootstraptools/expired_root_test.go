@@ -49,7 +49,7 @@ func readCallLog(t *testing.T, path string) string {
 	return string(data)
 }
 
-// TestRunAsTargetSurvivesExpiredRootPassword reproduces the assagmancom/webapp
+// TestRunAsTargetSurvivesExpiredRootPassword reproduces an expired-root host
 // field failure: the old sudo -H -u drop fails on such a host, run_as_target
 // reaches the admin user through runuser with a reset environment.
 func TestRunAsTargetSurvivesExpiredRootPassword(t *testing.T) {
