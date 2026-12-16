@@ -8,7 +8,7 @@ DEVELOPMENT.md is contributor workflow. User docs live in `README.md`,
 - macOS 27 arm64 is the supported local controller/development runtime.
 - Ubuntu 24.04 LTS (`noble`) amd64/arm64 is the only supported managed-host
   dogfood target.
-- Go 1.27.4 is the supported development, CI, and release toolchain.
+- Go 1.27.5 is the supported development, CI, and release toolchain.
 - `mise.toml` owns the exact Go, uv, ShellCheck, shfmt, and Ruff version pins.
   In `[tools]`, use one double-quoted `major.minor.patch` value per tool
   so hooks can read pins without loading a checkout's mise configuration.
