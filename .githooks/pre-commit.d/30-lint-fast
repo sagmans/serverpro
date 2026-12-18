@@ -1,16 +1,54 @@
-#!/bin/sh
-# Runs only the fast golangci-lint analyzers on code changed since HEAD, so
-# lint feedback arrives at commit time without the full suite's cost. It
-# reads the working tree; the full lint runs on the pushed commits in
-# pre-push through make check.
-set -eu
+#!/usr/bin/env bash
+# Runs fast golangci-lint analyzers against the staged index snapshot relative
+# to HEAD so dirty worktree edits cannot hide or trigger commit lint failures.
+set -euo pipefail
+
 # shellcheck source=.githooks/lib/helpers.sh
 . "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
 # shellcheck source=scripts/clean-git-env.sh
 . "$(dirname -- "$0")/../../scripts/clean-git-env.sh"
+# shellcheck source=scripts/lib-staged-go.sh
+. "$(dirname -- "$0")/../../scripts/lib-staged-go.sh"
 
-GO_PATHSPEC='*.go'
+readonly LINT_FAST_TIMEOUT_SECONDS=120
+readonly SCRATCH_PREFIX='serverpro-lint-fast'
 
-[ -n "$(staged_git diff --cached --name-only --diff-filter=ACMR -- "$GO_PATHSPEC")" ] || exit 0
-echo "pre-commit: golangci-lint (fast, changed code)" >&2
-exec make --no-print-directory lint-fast
+staged_go_reject_symlinks
+[ -n "$(staged_git diff --cached --name-only --diff-filter=ACMRT -- '*.go' 'go.mod' 'go.sum' '.golangci.yml')" ] || exit 0
+
+staged_go_setup_snapshot "$SCRATCH_PREFIX"
+
+# Ensure the repo-pinned golangci-lint binary matches Makefile before running on snapshot.
+golangci_bin="$staged_go_top/.bin/golangci-lint"
+lint_ver="$(awk -F':=' '/^GOLANGCI_LINT_VERSION[[:space:]]*:=/{gsub(/[[:space:]]/, "", $2); print $2}' "$staged_go_snapshot/Makefile")"
+if [ -z "$lint_ver" ]; then
+	echo 'pre-commit: missing GOLANGCI_LINT_VERSION in staged Makefile' >&2
+	exit 1
+fi
+lint_stamp="$staged_go_top/.bin/.golangci-lint-${lint_ver}"
+if [ ! -x "$golangci_bin" ] || [ ! -f "$lint_stamp" ]; then
+	make -C "$staged_go_top" --no-print-directory GO="$(command -v go)" "$lint_stamp"
+fi
+
+lint_args=(run --fast-only)
+if git -C "$staged_go_top" rev-parse --verify --quiet HEAD >/dev/null; then
+	lint_args+=(--new-from-rev=HEAD)
+fi
+
+cd -- "$staged_go_snapshot"
+
+# shellcheck disable=SC2329  # invoked via run_step
+run_staged_lint_fast() {
+	GIT_DIR="$staged_go_top/.git" \
+		GIT_WORK_TREE="$staged_go_snapshot" \
+		GOLANGCI_LINT_CACHE="$staged_go_top/.cache/golangci-lint" \
+		GOTOOLCHAIN=local \
+		GOWORK=off \
+		"$golangci_bin" "${lint_args[@]}"
+}
+
+echo 'pre-commit: golangci-lint (fast, staged snapshot)' >&2
+rc=0
+run_step 'staged golangci-lint fast' "$LINT_FAST_TIMEOUT_SECONDS" run_staged_lint_fast || rc=$?
+staged_go_install_signal_traps
+exit "$rc"

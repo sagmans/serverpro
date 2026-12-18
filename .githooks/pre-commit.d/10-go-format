@@ -1,20 +1,58 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Rejects unformatted Go before it enters history. CI no longer runs on
 # pushes or PRs, so this is the first gate that keeps diffs gofmt-clean.
 # Reads the staged blobs through staged_git so `commit -a` and
 # `commit <paths>` are judged on what the commit will contain.
-set -eu
+set -euo pipefail
 # shellcheck source=.githooks/lib/helpers.sh
 . "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
 
-GO_PATHSPEC='*.go'
+readonly GO_PATHSPEC='*.go'
+readonly SCRATCH_PREFIX='serverpro-gofmt'
 
-bad=''
-for file in $(staged_git diff --cached --name-only --diff-filter=ACMR -- "$GO_PATHSPEC"); do
-	if [ -n "$(staged_git show ":$file" | gofmt -l)" ]; then
-		bad="$bad $file"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/${SCRATCH_PREFIX}.XXXXXX")
+# Remove only this invocation's temporary list while preserving exit status.
+# shellcheck disable=SC2329  # invoked via EXIT trap
+cleanup() {
+	local rc=$?
+	case "$scratch" in
+	*/"${SCRATCH_PREFIX}".*) rm -rf -- "$scratch" ;;
+	esac
+	return "$rc"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+raw_index="$scratch/index"
+staged_git ls-files --stage -z -- "$GO_PATHSPEC" >"$raw_index"
+while IFS= read -r -d '' entry; do
+	mode="${entry%% *}"
+	path="${entry#*	}"
+	if [ "$mode" = '120000' ]; then
+		echo "pre-commit: staged symlink not allowed: $path" >&2
+		exit 1
 	fi
-done
+done <"$raw_index"
+
+raw_diff="$scratch/diff"
+staged_git diff --cached --raw -z --no-renames --diff-filter=ACMRT -- "$GO_PATHSPEC" >"$raw_diff"
+bad=''
+while IFS= read -r -d '' meta && IFS= read -r -d '' file; do
+	read -r _ mode _ <<<"$meta"
+	if [ "$mode" = '120000' ]; then
+		echo "pre-commit: staged symlink not allowed: $file" >&2
+		exit 1
+	fi
+	case "$mode" in
+	100644 | 100755) ;;
+	*) continue ;;
+	esac
+	if [ -n "$(staged_git show ":$file" | gofmt -l)" ]; then
+		bad="$bad"$'\n'"  $file"
+	fi
+done <"$raw_diff"
 if [ -n "$bad" ]; then
 	echo "pre-commit: gofmt needed:$bad (run: make fmt)" >&2
 	exit 1

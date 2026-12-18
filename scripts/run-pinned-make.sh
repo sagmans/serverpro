@@ -13,6 +13,9 @@ mise_config="$repo_root/$MISE_CONFIG"
 # shellcheck source=scripts/lib-mise-pin.sh
 . "$script_dir/lib-mise-pin.sh"
 
+unset GOROOT
+export GOENV=off
+
 go_pin="$(parse_mise_pin "$mise_config" go)"
 uv_pin="$(parse_mise_pin "$mise_config" uv)"
 prepend_pinned_mise_paths "$repo_root" "go@$go_pin" "uv@$uv_pin"

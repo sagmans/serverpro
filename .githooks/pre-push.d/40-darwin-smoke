@@ -1,12 +1,24 @@
 #!/bin/sh
-# Release ships native macOS binaries, and the main user runs the CLI on a
-# Mac. A native build smoke there catches darwin-only breakage that a Linux
-# machine cannot run; elsewhere darwin_only prints a skip notice.
+# Native macOS build smoke test catches darwin-only breakage on each pushed
+# commit under bounded timeouts; elsewhere darwin_only prints a skip notice.
 set -eu
+# shellcheck source=.githooks/lib/helpers.sh
+. "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
 # shellcheck source=scripts/push-make.sh
 . "$(dirname -- "$0")/../../scripts/push-make.sh"
 
+DARWIN_SMOKE_TIMEOUT_SECONDS=600
+
+# Run bounded Darwin build smoke test inside the top-level at_sha worktree.
+# shellcheck disable=SC2329  # invoked via at_sha
+run_darwin_smoke() {
+	run_step "make test-smoke @ $1" "$DARWIN_SMOKE_TIMEOUT_SECONDS" \
+		make_at_commit "$2" test-smoke
+}
+
 shas=$(pushed_shas <"${HOOK_STDIN_FILE:?}") || exit 1
 for sha in $shas; do
-	darwin_only make_at_commit "$sha" test-smoke || exit 1
+	is_null_oid "$sha" && continue
+	short_sha=$(printf '%.12s' "$sha")
+	darwin_only at_sha "$sha" run_darwin_smoke "$short_sha" "$sha" || exit 1
 done

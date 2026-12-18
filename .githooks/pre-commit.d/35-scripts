@@ -11,6 +11,17 @@ readonly MISE_CONFIG='mise.toml'
 readonly LINT_SCRIPT='scripts/lint-scripts.sh'
 readonly LIB_MISE_PIN='scripts/lib-mise-pin.sh'
 readonly RUN_PINNED_MAKE='scripts/run-pinned-make.sh'
+readonly SCRATCH_PREFIX='serverpro-scripts-staged'
+readonly SCRIPTS_LINT_TIMEOUT_SECONDS=120
+readonly SIGNAL_STATUS_HUP=129
+readonly SIGNAL_STATUS_INT=130
+readonly SIGNAL_STATUS_TERM=143
+
+install_signal_traps() {
+	trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+	trap 'exit "$SIGNAL_STATUS_INT"' INT
+	trap 'exit "$SIGNAL_STATUS_TERM"' TERM
+}
 
 top="$(cd -- "$(git rev-parse --show-toplevel)" && pwd -P)"
 cd "$top"
@@ -55,37 +66,59 @@ else
 	fi
 fi
 
-snapshot="$(mktemp -d "${TMPDIR:-/tmp}/serverpro-scripts-staged.XXXXXX")"
+snapshot="$(mktemp -d "${TMPDIR:-/tmp}/${SCRATCH_PREFIX}.XXXXXX")"
+# Remove only this invocation's scratch snapshot while preserving exit status.
+# shellcheck disable=SC2329  # invoked via EXIT trap
 cleanup() {
+	local rc=$?
 	case "$snapshot" in
-	*/serverpro-scripts-staged.*) rm -rf -- "$snapshot" ;;
+	*/"${SCRATCH_PREFIX}".*) rm -rf -- "$snapshot" ;;
 	esac
+	return "$rc"
 }
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+install_signal_traps
 snapshot="$(cd -- "$snapshot" && pwd -P)"
 
-# Capture git index output to files rather than process substitutions so any
-# git failure aborts under set -e instead of silently yielding an empty list.
+# Fail closed on any staged symlink in the index before filtering or exporting
+# regular blobs so symlinked scripts or directories never escape checks.
+raw_index="$snapshot/.staged-index"
+export_list="$snapshot/.staged-export"
+staged_git ls-files --stage -z >"$raw_index"
+: >"$export_list"
+all_regular=()
+while IFS= read -r -d '' entry; do
+	mode="${entry%% *}"
+	path="${entry#*	}"
+	if [ "$mode" = '120000' ]; then
+		echo "pre-commit: staged symlink not allowed: $path" >&2
+		exit 1
+	fi
+	case "$mode" in
+	100644 | 100755)
+		printf '%s\0' "$path" >>"$export_list"
+		all_regular+=("$path")
+		;;
+	esac
+done <"$raw_index"
+rm -f -- "$raw_index"
+
 raw_list="$snapshot/.staged-list"
 candidates=()
 if [ "$control_changed" -eq 1 ]; then
-	staged_git ls-files --stage -z >"$raw_list"
-	while IFS= read -r -d '' entry; do
-		mode="${entry%% *}"
-		path="${entry#*	}"
-		case "$mode" in
-		100644 | 100755) candidates+=("$path") ;;
-		esac
-	done <"$raw_list"
+	if [ "${#all_regular[@]}" -gt 0 ]; then
+		candidates=("${all_regular[@]}")
+	fi
 else
-	staged_git diff --cached --raw -z --no-renames --diff-filter=ACMR >"$raw_list"
+	staged_git diff --cached --raw -z --no-renames --diff-filter=ACMRT >"$raw_list"
 	while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
 		read -r _ mode _ <<<"$meta"
 		case "$mode" in
 		100644 | 100755) candidates+=("$path") ;;
+		120000)
+			echo "pre-commit: staged symlink not allowed: $path" >&2
+			exit 1
+			;;
 		esac
 	done <"$raw_list"
 fi
@@ -120,9 +153,13 @@ if [ "${#files[@]}" -eq 0 ]; then
 	exit 0
 fi
 
-# Export the whole staged tree only when script targets exist so shellcheck -x
+# Export only vetted regular files when script targets exist so shellcheck -x
 # resolves sourced helpers and scripts/lint-scripts.sh reads staged mise.toml.
-staged_git checkout-index -a -f --prefix="$snapshot/"
+[ -s "$export_list" ] || {
+	echo 'pre-commit: staged index exported no regular files' >&2
+	exit 1
+}
+staged_git checkout-index -f -z --stdin --prefix="$snapshot/" <"$export_list"
 
 for required in "$MISE_CONFIG" "$LIB_MISE_PIN" "$LINT_SCRIPT" "$RUN_PINNED_MAKE"; do
 	if [ ! -s "$snapshot/$required" ] || [ -L "$snapshot/$required" ]; then
@@ -132,7 +169,12 @@ for required in "$MISE_CONFIG" "$LIB_MISE_PIN" "$LINT_SCRIPT" "$RUN_PINNED_MAKE"
 done
 
 echo "pre-commit: shell/python checks (${#files[@]} staged file(s))" >&2
-(
+# shellcheck disable=SC2329  # invoked via run_step
+run_staged_script_lint() {
 	cd "$snapshot"
 	bash "./$LINT_SCRIPT" -- "${files[@]}"
-)
+}
+rc=0
+run_step 'staged script lint' "$SCRIPTS_LINT_TIMEOUT_SECONDS" run_staged_script_lint || rc=$?
+install_signal_traps
+exit "$rc"

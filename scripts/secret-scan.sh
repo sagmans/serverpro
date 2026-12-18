@@ -6,6 +6,7 @@
 # the gate active on machines without it (installing tools needs approval).
 #
 # Usage: secret-scan.sh staged   (pre-commit: staged changes)
+#        secret-scan.sh commit <sha>  (pre-push: single commit)
 #        secret-scan.sh range <local-sha> <remote-sha>  (pre-push: one pushed ref)
 set -euo pipefail
 
@@ -43,13 +44,25 @@ scan_diff() {
 
 have_gitleaks() { command -v "$GITLEAKS" >/dev/null 2>&1; }
 
+# Run gitleaks on commit/range log options when available, or fall back to built-in
+# secret pattern scanning on the provided git diff/show command.
+run_gitleaks_or_scan() {
+	local log_opts="$1"
+	shift
+	if have_gitleaks; then
+		exec "$GITLEAKS" git --log-opts="$log_opts" --redact --no-banner
+	fi
+	echo "secret-scan: gitleaks not found; using built-in patterns" >&2
+	"$@" | scan_diff
+}
+
 case "$mode" in
 staged)
 	if have_gitleaks; then
 		exec "$GITLEAKS" git --pre-commit --staged --redact --no-banner
 	fi
 	echo "secret-scan: gitleaks not found; using built-in patterns" >&2
-	git diff --cached -U0 --diff-filter=ACMR | scan_diff
+	git diff --cached -U0 --no-renames --diff-filter=ACMRT | scan_diff
 	;;
 range)
 	# One pushed ref: <local sha> <remote sha>. Scans every commit the ref
@@ -72,21 +85,29 @@ range)
 	else
 		log_range="$local_sha"
 	fi
-	if have_gitleaks; then
-		exec "$GITLEAKS" git --log-opts="$log_range" --redact --no-banner
-	fi
 	# The built-in patterns have no reviewed ignore list, and whole-history
 	# scans hit known test fixtures, so they would block every new branch.
-	# Fail closed instead of narrowing the range.
-	if [[ $log_range != *..* ]]; then
+	# Fail closed instead of narrowing the range unless gitleaks is available.
+	if ! have_gitleaks && [[ $log_range != *..* ]]; then
 		echo "secret-scan: a new branch needs gitleaks for its full-history scan (install gitleaks)" >&2
 		exit 1
 	fi
-	echo "secret-scan: gitleaks not found; using built-in patterns" >&2
-	git log -p -U0 --format= "$log_range" | scan_diff
+	run_gitleaks_or_scan "$log_range" git log -p -U0 --format= "$log_range"
+	;;
+commit)
+	(($# == 2)) || {
+		echo "usage: $0 commit <sha>" >&2
+		exit 2
+	}
+	target_sha=$2
+	git rev-parse --verify -q "${target_sha}^{commit}" >/dev/null || {
+		echo "secret-scan: unknown commit ${target_sha}" >&2
+		exit 1
+	}
+	run_gitleaks_or_scan "-1 $target_sha" git show --format= -p -U0 "$target_sha"
 	;;
 *)
-	echo "usage: $0 staged|range <local-sha> <remote-sha>" >&2
+	echo "usage: $0 staged|commit <sha>|range <local-sha> <remote-sha>" >&2
 	exit 2
 	;;
 esac
