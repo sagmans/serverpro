@@ -5,6 +5,14 @@ run:
   tests: true
 linters:
   default: none
+  exclusions:
+    rules:
+      # Re-enabled for production code (0 findings); test fixtures in
+      # t.TempDir() use readable temp permissions without handling secrets.
+      - path: _test\.go$
+        linters:
+          - gosec
+        text: "G306"
   enable:
     - errcheck
     - gosec
@@ -16,11 +24,18 @@ linters:
   settings:
     gosec:
       excludes:
+        # Constant key-file paths and doctor remediation hints trigger token-name
+        # heuristics across config/credentials/doctor packages with no embedded secrets.
         - G101
+        # Operator CLI and doctor wrappers intentionally invoke external tools
+        # (fzf, ssh, tailscale, keystore helpers) with explicit argument arrays.
         - G204
+        # Directory chmod 0o700 in namespace_commands.go requires owner search bit;
+        # regular secret files enforce 0600 via internal/privatefile.
         - G302
+        # Operator-configured config, state, and key paths are explicitly opened
+        # and verified for ownership/mode through internal/privatefile.
         - G304
-        - G306
     revive:
       rules:
         - name: blank-imports
