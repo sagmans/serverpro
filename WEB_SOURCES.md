@@ -1,12 +1,13 @@
 # Web Sources for serverpro
 
-Date: 2026-12-03 (VPS provider evaluation added 2026-12-01; PQC refresh 2026-12-03)
+Date: 2026-12-18 (VPS provider evaluation 2026-12-01; PQC 2026-12-03;
+Node.js 2026-12-18)
 Scope: provider-agnostic serverpro references
 
 Prefer official provider/API docs. If guides conflict with API references, trust
 API references.
 
-## Managed-tool review: 2026-10-03, refreshed through 2026-12-03
+## Managed-tool review: 2026-10-03, refreshed through 2026-12-18
 
 The normal cutoff is 2026-09-26 09:13:29 UTC: stable releases must be at least
 seven days old. Preserve Ubuntu 24.04 packages and Node.js 24 LTS. Keep npm
@@ -140,6 +141,13 @@ IKhfs) while retaining the `TS-2026-013` through `TS-2026-018` and Go `1.27.4`
 (`GO-2026-6859`) fixes. Both official `pkgs.tailscale.com` Linux tarballs were
 independently downloaded and matched their published SHA-256 digests.
 
+Reviewed 2026-12-18 (cutoff 2026-12-11): Node.js moves from `24.22.3` (the
+prior 2026-11-11 LTS pin) to `24.24.0` LTS (published 2026-12-09) with bundled
+npm `11.21.3`, passing the normal seven-day age gate and carrying 16 security
+fixes (including `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and
+`CVE-2026-143948`). Both official Linux `.tar.xz` SHA-256 digests were verified
+against `SHASUMS256.txt`.
+
 | Updated tool | Selected release | Published (UTC) | Selection |
 | --- | --- | --- | --- |
 | Tailscale | 1.106.3 | 2026-12-02 | Owner-approved security exception to 7-day age gate (2026-12-03); WireGuard ML-KEM-768 hybrid KEX |
@@ -149,7 +157,7 @@ independently downloaded and matched their published SHA-256 digests.
 | Buildx | 0.39.0 | 2026-11-11 | Normal age gate; reviewed official binary fallback |
 | Compose | 5.7.1 | 2026-11-11 | Normal age gate; Docker Noble package floor |
 | mise | 2026.11.7 | 2026-11-12 | Normal age gate; keeps fail-closed verification and token-scoping fixes |
-| Node.js | 24.22.3 LTS | 2026-11-11 | Normal age gate and security release; 16 CVEs incl. `CVE-2026-123863`, `CVE-2026-123864`, `CVE-2026-126051` |
+| Node.js / npm | 24.24.0 LTS / 11.21.3 | 2026-12-09 | Normal age gate (2026-12-18 refresh); 16 CVEs incl. `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, `CVE-2026-143948` |
 | libbrotli1 | 1.1.0-2ubuntu0.1 | 2026-10-21 | Ubuntu `USN-8956-1` security floor for `CVE-2026-111497` |
 | Pi | Latest stable (not pinned) | n/a | Vendor installer; `pi update` owns updates (2026-11-18). Past pin: 1.5.0 |
 | uv | 0.13.8 | 2026-11-12 | Normal age gate; owner-only Unix credential file permissions + `CVE-2026-115557` denylist |
@@ -202,6 +210,9 @@ Primary selection and security evidence:
 - <https://github.com/tmux/tmux-builds/releases/tag/v3.8>
 - <https://github.com/sharkdp/fd/releases/tag/v10.5.2>
 - <https://github.com/tailscale/tailscale/releases/tag/v1.106.3>
+- <https://nodejs.org/en/blog/release/v24.24.0>
+- <https://nodejs.org/dist/v24.24.0/SHASUMS256.txt>
+- <https://nodejs.org/en/blog/vulnerability/december-2026-security-releases>
 
 On 2026-11-20 the Docker repository contains Engine 29.9.3, containerd 2.4.2-4,
 Buildx 0.39.0, and Compose 5.7.1 on both architectures. Keep the reviewed
@@ -1170,18 +1181,18 @@ scoped managed-tool installs through `mise install`.
 ### Node.js
 
 ```text
-https://nodejs.org/en/blog/release/v24.22.3
-https://nodejs.org/dist/v24.22.3/SHASUMS256.txt
+https://nodejs.org/en/blog/release/v24.24.0
+https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
 https://nodejs.org/en/about/previous-releases
-https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/
+https://nodejs.org/en/blog/vulnerability/december-2026-security-releases
 ```
 
-Use: pinned Node `24.22.3` LTS security release and bundled npm `11.19.1`;
-reviewed 2026-11-18 on the supported Node 24 LTS line (fixes 16 CVEs including
-`CVE-2026-123863`, `CVE-2026-123864`, and `CVE-2026-126051`, and retains the
-`CVE-2026-111497` Brotli fix). Published GNU/Linux SHA-256 values: x64
-`4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb`; arm64
-`6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c` (`.tar.xz`).
+Use: pinned Node `24.24.0` LTS security release and bundled npm `11.21.3`;
+reviewed 2026-12-18 on the supported Node 24 LTS line (fixes 16 CVEs including
+`CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`,
+while retaining earlier fixes). Published GNU/Linux SHA-256 values: x64
+`e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17`; arm64
+`1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31` (`.tar.xz`).
 
 ### uv
 

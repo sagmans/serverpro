@@ -101,8 +101,8 @@ func TestManagedAstGrepContractOmitsDeprecatedSGIdentity(t *testing.T) {
 
 func TestManagedVersionManifestPinsApprovedReleases(t *testing.T) {
 	want := map[string]string{
-		"node":     "24.22.3",
-		"npm":      "11.19.1",
+		"node":     "24.24.0",
+		"npm":      "11.21.3",
 		"uv":       "0.13.8",
 		"rust":     "1.100.0",
 		"tmux":     "3.8",
@@ -131,7 +131,7 @@ func TestManagedVersionManifestPinsApprovedReleases(t *testing.T) {
 			t.Fatalf("%s version = %q, want %q", tool, got[tool], version)
 		}
 	}
-	for _, pin := range []string{"SERVERPRO_BOOTSTRAP_NPM_VERSION='11.19.1'", "SERVERPRO_BOOTSTRAP_UV_VERSION='0.13.8'", "SERVERPRO_BOOTSTRAP_RUST_VERSION='1.100.0'", "SERVERPRO_BOOTSTRAP_AST_GREP_VERSION='0.51.2'", "SERVERPRO_BOOTSTRAP_SEM_VERSION='0.30.1'", "SERVERPRO_BOOTSTRAP_INSPECT_VERSION='0.1.1'"} {
+	for _, pin := range []string{"SERVERPRO_BOOTSTRAP_NODE_VERSION='24.24.0'", "SERVERPRO_BOOTSTRAP_NPM_VERSION='11.21.3'", "SERVERPRO_BOOTSTRAP_UV_VERSION='0.13.8'", "SERVERPRO_BOOTSTRAP_RUST_VERSION='1.100.0'", "SERVERPRO_BOOTSTRAP_AST_GREP_VERSION='0.51.2'", "SERVERPRO_BOOTSTRAP_SEM_VERSION='0.30.1'", "SERVERPRO_BOOTSTRAP_INSPECT_VERSION='0.1.1'"} {
 		if !contains(InstallScriptForUser("deploy"), pin) {
 			t.Fatalf("managed version manifest missing %q", pin)
 		}

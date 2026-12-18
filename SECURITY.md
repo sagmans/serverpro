@@ -472,12 +472,14 @@ without one get this secure default.
 ## Supply-chain verification
 
 The 2026-10-03 managed-tool review, refreshed 2026-10-22, 2026-10-30,
-2026-11-20, and 2026-12-03, selects stable releases at least seven days old,
-except explicitly approved fixes for disclosed vulnerabilities or post-quantum
-hardening. On 2026-11-20 every pinned release passed the seven-day age gate
-(cutoff 2026-11-13); on 2026-12-03 Tailscale moved to `1.106.3` (published
-2026-12-02) under an owner-approved security exception for WireGuard ML-KEM-768
-hybrid key exchange (`WEB_SOURCES.md` records the evidence). The age threshold
+2026-11-20, 2026-12-03, and 2026-12-18, selects stable releases at least seven
+days old, except explicitly approved fixes for disclosed vulnerabilities or
+post-quantum hardening. On 2026-11-20 every pinned release passed the seven-day
+age gate (cutoff 2026-11-13); on 2026-12-03 Tailscale moved to `1.106.3`
+(published 2026-12-02) under an owner-approved security exception for WireGuard
+ML-KEM-768 hybrid key exchange; on 2026-12-18 Node.js moved to `24.24.0`
+(published 2026-12-09) passing the seven-day age gate (`WEB_SOURCES.md` records
+the evidence). The age threshold
 governs release selection. Signed apt candidates can be newer. Pi and Herdr are
 the exception: they install as the latest stable release from their vendor
 installers and have no age gate (see the Pi and Herdr items below).
@@ -496,8 +498,9 @@ effect: containerd `2.4.2` fixes `CVE-2026-95839`, `GHSA-8647-2jxj-p2rc`, and
 revoked eMudhra intermediate certificates (`CVE-2026-111943`); mise keeps the
 `GHSA-wcqh-j26q-g44x`, eMudhra distrust, fail-closed verification, GitHub-host
 token scoping, git-ref option-injection, and fnox secret-grant fixes; Node.js
-`24.22.3` carries the 2026-11-11 security fixes and `CVE-2026-111497` Brotli
-fix; uv keeps `GHSA-hq85-5cpj-mr62`; ast-grep keeps `GHSA-xx6h-xcfw-vf5j` and
+`24.24.0` carries the 2026-12-09 security fixes (including `CVE-2026-143941`,
+`CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`) and earlier `24.22.3`
+fixes; uv keeps `GHSA-hq85-5cpj-mr62`; ast-grep keeps `GHSA-xx6h-xcfw-vf5j` and
 `GHSA-cmvf-x8f7-rvp6`; Tailscale keeps `TS-2026-013` through `TS-2026-017`; gh
 keeps `GHSA-3xqc-rpq8-wgp9`; and sem keeps eMudhra CA removal.
 `MISE_SAFE=1` skips mise’s trust check; never use it to inspect untrusted projects.
@@ -658,7 +661,7 @@ Bootstrap still saves them to disk before it runs them. The other tools:
   Package-list refreshes retry only apt's C-locale package-lists lock error;
   repository, signature, and network errors are never retried or hidden, and
   keep apt's exit status and output.
-- Node.js `24.22.3` LTS and bundled npm `11.19.1` are exact. Node/npm drift
+- Node.js `24.24.0` LTS and bundled npm `11.21.3` are exact. Node/npm drift
   forces same-version Node replacement. Pi no longer lives in the Node tree,
   so a Node replacement does not reinstall Pi.
 - The bootstrap script runs as root, including system-package and apt work plus

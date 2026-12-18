@@ -26,7 +26,8 @@ counterpart on DigitalOcean. Confirm current catalog availability before create.
 
 ### Managed tool baseline
 
-Reviewed 2026-11-20 (cutoff 2026-11-13), with Tailscale updated 2026-12-03.
+Reviewed 2026-11-20 (cutoff 2026-11-13), with Tailscale updated 2026-12-03 and
+Node.js updated 2026-12-18 (cutoff 2026-12-11).
 Every pinned stable release meets the seven-day age gate except Tailscale
 `1.106.3`, which carries an owner-approved security exception for WireGuard
 ML-KEM-768 hybrid key exchange; `WEB_SOURCES.md` records the release dates,
@@ -58,8 +59,8 @@ reviewed pins, integrity checks, and replacement lifecycle.
 | Docker Compose | 5.7.1 | Minimum vendor package version `5.7.1-1~ubuntu.24.04~noble`. |
 | htop | 3.3.0 | Minimum Ubuntu package version `3.3.0-4build1`. |
 | mise | 2026.11.7 | Minimum release; newer compatible mise remains installed. |
-| Node.js | 24.22.3 LTS | Exact mise-managed runtime. |
-| npm | 11.19.1 | Exact npm bundled with the managed Node.js release. |
+| Node.js | 24.24.0 LTS | Exact mise-managed runtime. |
+| npm | 11.21.3 | Exact npm bundled with the managed Node.js release. |
 | Pi | Latest stable | Vendor installer; not pinned. Update with `pi update`. |
 | uv | 0.13.8 | Exact mise-managed release. |
 | Rust | 1.100.0 | Exact rustup toolchain with default profile. |

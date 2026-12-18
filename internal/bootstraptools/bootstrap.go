@@ -19,11 +19,12 @@ const (
 	MinimumMiseVersion        = "2026.11.7"
 	MiseLinuxX64TarGzSHA256   = "3198a5ed5716ca8c17ecfc54521e2769d6cacbf2d13f24f0c2f9706620ec0024"
 	MiseLinuxArm64TarGzSHA256 = "b8de6c8e7aa85752a6a2368df32393552a2d8947b6f4072ecd29a1ad972e5c40"
-	// 24.22.3 carries the 2026-11-11 Node.js security fixes (16 CVEs, including
-	// CVE-2026-123863, CVE-2026-123864, and CVE-2026-126051) and keeps the
-	// CVE-2026-111497 Brotli fix from 24.22.1.
-	NodeVersion = "24.22.3"
-	NPMVersion  = "11.19.1"
+	// 24.24.0 carries the 2026-12-09 Node.js LTS security fixes (16 CVEs, including
+	// CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, and CVE-2026-143948) and
+	// keeps prior security fixes from 24.22.3 and 24.22.1.
+	NodeVersion = "24.24.0"
+	// Bundled npm release pinned to match NodeVersion for exact runtime drift checks.
+	NPMVersion = "11.21.3"
 	// 0.13.8 restricts Unix plaintext credential files to owner-only mode and
 	// keeps the CVE-2026-115557 eMudhra CPython denylist.
 	UVVersion       = "0.13.8"
