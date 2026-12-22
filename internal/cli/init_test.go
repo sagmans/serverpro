@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,18 +19,8 @@ func TestCreateSetupCollectsConfigAndAuth(t *testing.T) {
 	cfgPath := filepath.Join(dir, "serverpro.yaml")
 	var out bytes.Buffer
 	a := &app{configPath: cfgPath, stdin: strings.NewReader(createPromptInput()), stdout: &out}
-	cfg, stPath, unlock, err := a.prepareConfigForCreate(context.Background(), "demo", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	if _, _, err := a.ensureCredentials(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.upsertRegistryEntry(cfg, stPath); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err = config.Load(cfgPath)
+	runPreparedCreateSetup(t, a, "demo", "")
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,49 +65,18 @@ func TestIngressAddListRemoveCloudflareTunnel(t *testing.T) {
 	createServerReadFixture(t)
 	var out bytes.Buffer
 	a := &app{stdout: &out, stderr: io.Discard, project: "demoapp"}
-	add := a.ingressCmd()
-	add.SetOut(&out)
-	add.SetErr(io.Discard)
-	add.SetArgs([]string{"add", "webapp", "--type", "cloudflare-tunnel", "--hostname", "app.example.com"})
-	if err := add.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var added ingressMutationRow
-	if err := json.Unmarshal(out.Bytes(), &added); err != nil {
-		t.Fatalf("add output is not JSON: %s", out.String())
-	}
+	executeCobraJSON(t, a.ingressCmd(), &out, &added, "add", "webapp", "--type", "cloudflare-tunnel", "--hostname", "app.example.com")
 	if added.Status != "added" || added.Type != "cloudflare-tunnel" || added.Hostname != "app.example.com" {
 		t.Fatalf("bad add output: %+v", added)
 	}
-
-	out.Reset()
-	list := a.ingressCmd()
-	list.SetOut(&out)
-	list.SetErr(io.Discard)
-	list.SetArgs([]string{"list", "webapp"})
-	if err := list.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var routes []state.IngressState
-	if err := json.Unmarshal(out.Bytes(), &routes); err != nil {
-		t.Fatalf("list output is not JSON: %s", out.String())
-	}
+	executeCobraJSON(t, a.ingressCmd(), &out, &routes, "list", "webapp")
 	if len(routes) != 1 || routes[0].Type != "cloudflare-tunnel" || routes[0].Hostname != "app.example.com" || routes[0].Status != "pending" {
 		t.Fatalf("bad list output: %+v", routes)
 	}
-
-	out.Reset()
-	remove := a.ingressCmd()
-	remove.SetOut(&out)
-	remove.SetErr(io.Discard)
-	remove.SetArgs([]string{"remove", "webapp", "--hostname", "app.example.com"})
-	if err := remove.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var removed ingressMutationRow
-	if err := json.Unmarshal(out.Bytes(), &removed); err != nil {
-		t.Fatalf("remove output is not JSON: %s", out.String())
-	}
+	executeCobraJSON(t, a.ingressCmd(), &out, &removed, "remove", "webapp", "--hostname", "app.example.com")
 	if removed.Status != "removed" || removed.Hostname != "app.example.com" {
 		t.Fatalf("bad remove output: %+v", removed)
 	}
@@ -204,27 +173,11 @@ func TestServerStatusShowsGenericIngressSummary(t *testing.T) {
 	createServerReadFixture(t)
 	var out bytes.Buffer
 	a := &app{stdout: &out, stderr: io.Discard, project: "demoapp"}
-	add := a.ingressCmd()
-	add.SetOut(&out)
-	add.SetErr(io.Discard)
-	add.SetArgs([]string{"add", "webapp", "--type", "cloudflare-tunnel", "--hostname", "app.example.com"})
-	if err := add.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	executeCobraOK(t, a.ingressCmd(), &out, "add", "webapp", "--type", "cloudflare-tunnel", "--hostname", "app.example.com")
 
-	out.Reset()
 	a = &app{stdout: &out, stderr: io.Discard, project: "demoapp", provider: "hetzner", providers: readProviderRegistry(t)}
-	status := a.serverStatusCmd()
-	status.SetOut(&out)
-	status.SetErr(io.Discard)
-	status.SetArgs([]string{"webapp"})
-	if err := status.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var row serverReadRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("status output is not JSON: %s", out.String())
-	}
+	executeCobraJSON(t, a.serverStatusCmd(), &out, &row, "webapp")
 	if row.Ingress != "cloudflare-tunnel:app.example.com" {
 		t.Fatalf("status missing ingress summary: %+v", row)
 	}

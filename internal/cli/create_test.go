@@ -92,12 +92,7 @@ func TestCreateDefaultNoIngressAllowsTailscaleOnlyServiceCredentials(t *testing.
 			return state.State{}, errors.New("stop after credential check")
 		},
 	}}
-	cmd := a.serverCmd()
-	cmd.SetArgs([]string{"create", "web"})
-	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "stop after credential check") {
-		t.Fatalf("expected sentinel error, got %v", err)
-	}
+	executeCobraExpectError(t, a.serverCmd(), "stop after credential check", "create", "web")
 }
 
 func TestCreateCommandUsesServerScopedComputeToken(t *testing.T) {
@@ -118,12 +113,7 @@ func TestCreateCommandUsesServerScopedComputeToken(t *testing.T) {
 			return state.State{}, errors.New("stop after credential check")
 		},
 	}}
-	cmd := a.serverCmd()
-	cmd.SetArgs([]string{"create", "web"})
-	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "stop after credential check") {
-		t.Fatalf("expected sentinel error, got %v", err)
-	}
+	executeCobraExpectError(t, a.serverCmd(), "stop after credential check", "create", "web")
 }
 
 func TestCreateConfirmationUsesGenericResourceTerms(t *testing.T) {
@@ -193,6 +183,39 @@ func TestCreateCommandWritesSecretSafeProgressToStderr(t *testing.T) {
 	}
 }
 
+func runCreateOperationLockWaitTest(t *testing.T, cfgPath string, unlock func(), computeName string, whileLocked func(reached <-chan struct{}), wantErrSubstr string) {
+	t.Helper()
+	reachedProvision := make(chan struct{})
+	a := &app{
+		configPath: cfgPath, provider: "hetzner", nonInteractive: true, yes: true,
+		stdout: io.Discard, stderr: io.Discard,
+		create: createOverrides{ComputeName: computeName},
+		services: serviceHooks{
+			preflight: func(context.Context, config.Config, credentials.Set) error { return nil },
+			runProvision: func(context.Context, config.Config, string, compute.Account, credentials.Set, string) (state.State, error) {
+				close(reachedProvision)
+				return state.State{}, errors.New("provision reached")
+			},
+		},
+	}
+	cmd := a.serverCreateCmd()
+	cmd.SetArgs([]string{"web"})
+	err := waitAfterLockProbe(t, unlock, cmd.Execute, func() {
+		select {
+		case <-reachedProvision:
+			unlock()
+			t.Fatal("create provisioned while lock was held")
+		default:
+		}
+		if whileLocked != nil {
+			whileLocked(reachedProvision)
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), wantErrSubstr) {
+		t.Fatalf("expected error containing %q after lock release, got %v", wantErrSubstr, err)
+	}
+}
+
 func TestCreateCommandWaitsForExistingServerOperation(t *testing.T) {
 	cfgPath := createTestConfig(t)
 	t.Setenv("DEMO_WEB_SUDOPASS", "correct horse battery staple")
@@ -200,40 +223,17 @@ func TestCreateCommandWaitsForExistingServerOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &app{configPath: cfgPath, provider: "hetzner", nonInteractive: true, yes: true, stdout: io.Discard, stderr: io.Discard, create: createOverrides{ComputeName: "replacement-name"}, services: serviceHooks{
-		preflight: func(context.Context, config.Config, credentials.Set) error { return nil },
-		runProvision: func(context.Context, config.Config, string, compute.Account, credentials.Set, string) (state.State, error) {
-			return state.State{}, errors.New("provision reached")
-		},
-	}}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{"web"})
-	done := make(chan error, 1)
-	go func() { done <- cmd.Execute() }()
-	select {
-	case err := <-done:
-		unlock()
-		t.Fatalf("create bypassed server operation lock: %v", err)
-	case <-time.After(serverOperationLockProbe):
-	}
-	blockedConfig, err := config.LoadPartial(cfgPath)
-	if err != nil {
-		unlock()
-		t.Fatal(err)
-	}
-	if blockedConfig.Compute.Name == "replacement-name" {
-		unlock()
-		t.Fatal("create published config before acquiring server operation lock")
-	}
-	unlock()
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "provision reached") {
-			t.Fatalf("create did not resume after lock release: %v", err)
+	runCreateOperationLockWaitTest(t, cfgPath, unlock, "replacement-name", func(<-chan struct{}) {
+		blockedConfig, err := config.LoadPartial(cfgPath)
+		if err != nil {
+			unlock()
+			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("create did not resume after server operation lock release")
-	}
+		if blockedConfig.Compute.Name == "replacement-name" {
+			unlock()
+			t.Fatal("create published config before acquiring server operation lock")
+		}
+	}, "provision reached")
 }
 
 func TestCreateCommandWaitsForNamespaceOperation(t *testing.T) {
@@ -243,39 +243,7 @@ func TestCreateCommandWaitsForNamespaceOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reachedProvision := make(chan struct{})
-	a := &app{configPath: cfgPath, provider: "hetzner", nonInteractive: true, yes: true, stdout: io.Discard, stderr: io.Discard, services: serviceHooks{
-		preflight: func(context.Context, config.Config, credentials.Set) error { return nil },
-		runProvision: func(context.Context, config.Config, string, compute.Account, credentials.Set, string) (state.State, error) {
-			close(reachedProvision)
-			return state.State{}, errors.New("provision reached")
-		},
-	}}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{"web"})
-	done := make(chan error, 1)
-	go func() { done <- cmd.Execute() }()
-	select {
-	case err := <-done:
-		unlock()
-		t.Fatalf("create bypassed namespace operation lock: %v", err)
-	case <-time.After(serverOperationLockProbe):
-	}
-	select {
-	case <-reachedProvision:
-		unlock()
-		t.Fatal("create provisioned while namespace deletion authority was held")
-	default:
-	}
-	unlock()
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "provision reached") {
-			t.Fatalf("create did not resume after namespace lock release: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("create did not resume after namespace lock release")
-	}
+	runCreateOperationLockWaitTest(t, cfgPath, unlock, "", nil, "provision reached")
 }
 
 func TestCreateCommandRejectsRawSourceConfigDriftWhileWaitingForLock(t *testing.T) {
@@ -285,44 +253,18 @@ func TestCreateCommandRejectsRawSourceConfigDriftWhileWaitingForLock(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	provisioned := false
-	a := &app{configPath: cfgPath, provider: "hetzner", nonInteractive: true, yes: true, stdout: io.Discard, stderr: io.Discard, create: createOverrides{ComputeName: "requested-name"}, services: serviceHooks{
-		preflight: func(context.Context, config.Config, credentials.Set) error { return nil },
-		runProvision: func(context.Context, config.Config, string, compute.Account, credentials.Set, string) (state.State, error) {
-			provisioned = true
-			return state.State{}, errors.New("provision reached")
-		},
-	}}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{"web"})
-	done := make(chan error, 1)
-	go func() { done <- cmd.Execute() }()
-	select {
-	case err := <-done:
-		unlock()
-		t.Fatalf("create bypassed operation lock: %v", err)
-	case <-time.After(serverOperationLockProbe):
-	}
-	concurrent, err := config.LoadPartial(cfgPath)
-	if err != nil {
-		unlock()
-		t.Fatal(err)
-	}
-	concurrent.Compute.Name = "concurrent-source-name"
-	if err := config.Save(cfgPath, concurrent); err != nil {
-		unlock()
-		t.Fatal(err)
-	}
-	unlock()
-
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "config changed") || provisioned {
-			t.Fatalf("source drift err=%v provisioned=%t", err, provisioned)
+	runCreateOperationLockWaitTest(t, cfgPath, unlock, "requested-name", func(<-chan struct{}) {
+		concurrent, err := config.LoadPartial(cfgPath)
+		if err != nil {
+			unlock()
+			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("create did not finish after lock release")
-	}
+		concurrent.Compute.Name = "concurrent-source-name"
+		if err := config.Save(cfgPath, concurrent); err != nil {
+			unlock()
+			t.Fatal(err)
+		}
+	}, "config changed")
 	preserved, err := config.LoadPartial(cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -360,39 +302,11 @@ func TestLoadOrCreateConfigFromSourceUsesSnapshottedBytes(t *testing.T) {
 func TestCreateCommandWithTokenRelativeTailnetWaitsForExplicitPolicyOperation(t *testing.T) {
 	cfgPath := createTestConfig(t)
 	t.Setenv("DEMO_WEB_SUDOPASS", "correct horse battery staple")
-	tailnet := "example.ts.net"
-	unlock, err := state.LockTailnetPolicy(context.Background(), config.RegistryPath(), tailnet)
+	unlock, err := state.LockTailnetPolicy(context.Background(), config.RegistryPath(), "example.ts.net")
 	if err != nil {
 		t.Fatal(err)
 	}
-	reachedProvision := make(chan struct{})
-	a := &app{configPath: cfgPath, provider: "hetzner", nonInteractive: true, yes: true, stdout: io.Discard, stderr: io.Discard, services: serviceHooks{
-		preflight: func(context.Context, config.Config, credentials.Set) error { return nil },
-		runProvision: func(context.Context, config.Config, string, compute.Account, credentials.Set, string) (state.State, error) {
-			close(reachedProvision)
-			return state.State{}, errors.New("provision reached")
-		},
-	}}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{"web"})
-	done := make(chan error, 1)
-	go func() { done <- cmd.Execute() }()
-	select {
-	case <-reachedProvision:
-		unlock()
-		// The command error explains how create got past the lock.
-		t.Fatalf("create bypassed tailnet policy lock: %v", <-done)
-	case <-time.After(serverOperationLockProbe):
-	}
-	unlock()
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "provision reached") {
-			t.Fatalf("create did not resume after tailnet lock release: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("create did not resume after tailnet policy lock release")
-	}
+	runCreateOperationLockWaitTest(t, cfgPath, unlock, "", nil, "provision reached")
 }
 
 func TestCreateCommandRunsSetupProvisionDoctor(t *testing.T) {

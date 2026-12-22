@@ -104,19 +104,54 @@ func (f *providerFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveHetzner(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
-	switch {
-	case r.Method == http.MethodGet && path == "/locations":
+	if serveHetznerCatalog(w, r, path) {
+		return true
+	}
+	return serveHetznerResources(w, r, path, state)
+}
+
+func serveHetznerCatalog(w http.ResponseWriter, r *http.Request, path string) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch path {
+	case "/locations":
 		writeJSONResponse(w, map[string]any{"locations": []map[string]any{{"name": "fsn1"}}})
-	case r.Method == http.MethodGet && path == "/server_types":
+	case "/server_types":
 		writeJSONResponse(w, map[string]any{"server_types": []map[string]any{{"name": "cx23", "architecture": "x86", "locations": []map[string]any{{"name": "fsn1"}}}}})
-	case r.Method == http.MethodGet && path == "/images":
+	case "/images":
 		writeJSONResponse(w, map[string]any{"images": []map[string]any{{"name": "ubuntu-24.04", "description": "Ubuntu 24.04 LTS", "architecture": "x86", "os_flavor": "ubuntu", "os_version": "24.04", "status": "available", "type": "system"}}})
+	default:
+		return false
+	}
+	return true
+}
+
+func serveHetznerResources(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	return serveHetznerFirewall(w, r, path, state) || serveHetznerServer(w, r, path, state)
+}
+
+func serveHetznerFirewall(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	switch {
 	case r.Method == http.MethodPost && path == "/firewalls":
 		body := decodeBody(r)
 		state.firewallName = stringValue(body["name"])
 		state.serverLabels = stringMap(body["labels"])
 		state.firewallLive = true
 		writeJSONResponse(w, map[string]any{"firewall": hetznerFirewall(state)})
+	case r.Method == http.MethodGet && path == "/firewalls/9" && state.firewallLive:
+		writeJSONResponse(w, map[string]any{"firewall": hetznerFirewall(state)})
+	case r.Method == http.MethodDelete && path == "/firewalls/9" && state.firewallLive:
+		state.firewallLive = false
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
+}
+
+func serveHetznerServer(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	switch {
 	case r.Method == http.MethodPost && path == "/servers":
 		body := decodeBody(r)
 		state.serverName = stringValue(body["name"])
@@ -130,11 +165,6 @@ func serveHetzner(w http.ResponseWriter, r *http.Request, path string, state *fi
 	case r.Method == http.MethodDelete && path == "/servers/42" && state.serverLive:
 		state.serverLive = false
 		writeJSONResponse(w, map[string]any{"action": map[string]any{"id": 8, "status": "success"}})
-	case r.Method == http.MethodGet && path == "/firewalls/9" && state.firewallLive:
-		writeJSONResponse(w, map[string]any{"firewall": hetznerFirewall(state)})
-	case r.Method == http.MethodDelete && path == "/firewalls/9" && state.firewallLive:
-		state.firewallLive = false
-		w.WriteHeader(http.StatusNoContent)
 	default:
 		return false
 	}
@@ -155,13 +185,31 @@ func hetznerFirewall(state *fixtureState) map[string]any {
 }
 
 func serveVultr(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
-	switch {
-	case r.Method == http.MethodGet && path == "/regions":
+	if serveVultrCatalog(w, r, path) || serveVultrFirewalls(w, r, path, state) {
+		return true
+	}
+	return serveVultrInstances(w, r, path, state)
+}
+
+func serveVultrCatalog(w http.ResponseWriter, r *http.Request, path string) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch path {
+	case "/regions":
 		writeJSONResponse(w, map[string]any{"regions": []map[string]any{{"id": "ewr"}}, "meta": map[string]any{}})
-	case r.Method == http.MethodGet && path == "/plans":
+	case "/plans":
 		writeJSONResponse(w, map[string]any{"plans": []map[string]any{{"id": "vc2-1c-1gb", "locations": []string{"ewr"}}}, "meta": map[string]any{}})
-	case r.Method == http.MethodGet && path == "/os":
+	case "/os":
 		writeJSONResponse(w, map[string]any{"os": []map[string]any{{"id": 1743, "name": "Ubuntu 24.04 LTS x64", "arch": "x64", "family": "ubuntu"}}, "meta": map[string]any{}})
+	default:
+		return false
+	}
+	return true
+}
+
+func serveVultrFirewalls(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	switch {
 	case r.Method == http.MethodPost && path == "/firewalls":
 		body := decodeBody(r)
 		state.firewallName = stringValue(body["description"])
@@ -171,6 +219,19 @@ func serveVultr(w http.ResponseWriter, r *http.Request, path string, state *fixt
 		writeJSONResponse(w, map[string]any{"firewall_rules": []any{}, "meta": map[string]any{"links": map[string]string{}}})
 	case r.Method == http.MethodPost && path == "/firewalls/fw-9/rules":
 		writeJSONResponse(w, map[string]any{"firewall_rule": map[string]any{"id": 1}})
+	case r.Method == http.MethodGet && path == "/firewalls/fw-9" && state.firewallLive:
+		writeJSONResponse(w, map[string]any{"firewall_group": vultrFirewall(state)})
+	case r.Method == http.MethodDelete && path == "/firewalls/fw-9" && state.firewallLive:
+		state.firewallLive = false
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
+}
+
+func serveVultrInstances(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	switch {
 	case r.Method == http.MethodPost && path == "/instances":
 		body := decodeBody(r)
 		state.serverName = stringValue(body["label"])
@@ -183,11 +244,6 @@ func serveVultr(w http.ResponseWriter, r *http.Request, path string, state *fixt
 		writeJSONResponse(w, map[string]any{"instance": vultrInstance(state)})
 	case r.Method == http.MethodDelete && path == "/instances/instance-42" && state.serverLive:
 		state.serverLive = false
-		w.WriteHeader(http.StatusNoContent)
-	case r.Method == http.MethodGet && path == "/firewalls/fw-9" && state.firewallLive:
-		writeJSONResponse(w, map[string]any{"firewall_group": vultrFirewall(state)})
-	case r.Method == http.MethodDelete && path == "/firewalls/fw-9" && state.firewallLive:
-		state.firewallLive = false
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		return false
@@ -209,6 +265,13 @@ func vultrFirewall(state *fixtureState) map[string]any {
 }
 
 func serveDigitalOcean(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	if serveDigitalOceanCatalog(w, r, path) || serveDigitalOceanFirewalls(w, r, path, state) {
+		return true
+	}
+	return serveDigitalOceanDroplets(w, r, path, state)
+}
+
+func serveDigitalOceanCatalog(w http.ResponseWriter, r *http.Request, path string) bool {
 	switch {
 	case r.Method == http.MethodGet && path == "/regions":
 		writeJSONResponse(w, map[string]any{"regions": []map[string]any{{"slug": "nyc3", "available": true}}})
@@ -218,12 +281,35 @@ func serveDigitalOcean(w http.ResponseWriter, r *http.Request, path string, stat
 		writeJSONResponse(w, map[string]any{"images": []map[string]any{{"slug": "ubuntu-24-04-x64", "name": "24.04 (LTS) x64", "distribution": "Ubuntu", "regions": []string{"nyc3"}, "status": "available", "public": true}}})
 	case r.Method == http.MethodPost && path == "/tags":
 		w.WriteHeader(http.StatusCreated)
+	default:
+		return false
+	}
+	return true
+}
+
+func serveDigitalOceanFirewalls(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	switch {
 	case r.Method == http.MethodPost && path == "/firewalls":
 		body := decodeBody(r)
 		state.firewallName = stringValue(body["name"])
 		state.firewallTags = stringSlice(body["tags"])
 		state.firewallLive = true
 		writeJSONResponse(w, map[string]any{"firewall": digitalOceanFirewall(state)})
+	case r.Method == http.MethodGet && path == "/firewalls" && state.firewallLive:
+		writeJSONResponse(w, map[string]any{"firewalls": []any{digitalOceanFirewall(state)}, "links": map[string]any{}})
+	case r.Method == http.MethodGet && path == "/firewalls/fw-9" && state.firewallLive:
+		writeJSONResponse(w, map[string]any{"firewall": digitalOceanFirewall(state)})
+	case r.Method == http.MethodDelete && path == "/firewalls/fw-9" && state.firewallLive:
+		state.firewallLive = false
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
+}
+
+func serveDigitalOceanDroplets(w http.ResponseWriter, r *http.Request, path string, state *fixtureState) bool {
+	switch {
 	case r.Method == http.MethodPost && path == "/droplets":
 		body := decodeBody(r)
 		state.serverName = stringValue(body["name"])
@@ -232,17 +318,10 @@ func serveDigitalOcean(w http.ResponseWriter, r *http.Request, path string, stat
 		writeJSONResponse(w, map[string]any{"droplet": digitalOceanDroplet(state)})
 	case r.Method == http.MethodGet && path == "/droplets" && state.serverLive:
 		writeJSONResponse(w, map[string]any{"droplets": []any{digitalOceanDroplet(state)}, "links": map[string]any{}})
-	case r.Method == http.MethodGet && path == "/firewalls" && state.firewallLive:
-		writeJSONResponse(w, map[string]any{"firewalls": []any{digitalOceanFirewall(state)}, "links": map[string]any{}})
 	case r.Method == http.MethodGet && path == "/droplets/42" && state.serverLive:
 		writeJSONResponse(w, map[string]any{"droplet": digitalOceanDroplet(state)})
 	case r.Method == http.MethodDelete && path == "/droplets/42" && state.serverLive:
 		state.serverLive = false
-		w.WriteHeader(http.StatusNoContent)
-	case r.Method == http.MethodGet && path == "/firewalls/fw-9" && state.firewallLive:
-		writeJSONResponse(w, map[string]any{"firewall": digitalOceanFirewall(state)})
-	case r.Method == http.MethodDelete && path == "/firewalls/fw-9" && state.firewallLive:
-		state.firewallLive = false
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		return false

@@ -38,44 +38,36 @@ const (
 	deletePartialSecretErrorFormat    = "cleanup failed with credential %s: %w"
 )
 
-func TestServerDeleteRejectsExternalPreflightBeforeProviderMutation(t *testing.T) {
+func seedDeletePreflightState(t *testing.T, withAuth bool) (string, config.Config, state.State) {
+	t.Helper()
 	createServerReadFixture(t)
 	stPath := config.ServerStatePath("demoapp", "webapp")
 	st, err := state.Load(stPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg := config.ExampleServer("demoapp", "webapp")
+	if withAuth {
+		creds, err := credentials.LoadPartial(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		creds.Tailscale = deletePartialSecret
+		if err := credentials.Save(cfg, creds); err != nil {
+			t.Fatal(err)
+		}
+		st.Tailscale.Tags = append([]string(nil), cfg.Access.Tailscale.Tags...)
+	}
 	st.Tailscale.NodeID = deletePreflightNodeID
 	st.Tailscale.Name = deletePreflightDeviceName
 	if err := state.Save(stPath, st); err != nil {
 		t.Fatal(err)
 	}
+	return stPath, cfg, st
+}
 
-	provider := &powerDeleteFakeProvider{}
-	client := &sequencedDeleteTailscale{deviceErrors: []error{deletePreflightUnauthorizedError()}}
-	var out bytes.Buffer
-	a := &app{
-		stdout:    &out,
-		stderr:    io.Discard,
-		project:   "demoapp",
-		provider:  "hetzner",
-		yes:       true,
-		providers: providerRegistryForPower(t, provider),
-		services: serviceHooks{cleanupClients: func(serverDeleteCleanup) serverCleanupClients {
-			return serverCleanupClients{Tailscale: client}
-		}},
-	}
-
-	err = a.runServerDelete(context.Background(), "webapp")
-	if err == nil || !strings.Contains(err.Error(), "before compute deletion") {
-		t.Fatalf("preflight error = %v", err)
-	}
-	if provider.deleted {
-		t.Fatal("compute provider delete ran after cleanup preflight failure")
-	}
-	if out.Len() != 0 {
-		t.Fatalf("unexpected preflight stdout: %s", out.String())
-	}
+func assertServerRetainedAfterDeleteFailure(t *testing.T, stPath string) {
+	t.Helper()
 	if exists, existsErr := state.Exists(config.Expand(stPath)); existsErr != nil || !exists {
 		t.Fatalf("state retained = %t, error = %v", exists, existsErr)
 	}
@@ -84,64 +76,55 @@ func TestServerDeleteRejectsExternalPreflightBeforeProviderMutation(t *testing.T
 		t.Fatal(err)
 	}
 	if _, exists := registry.Find("demoapp", "webapp"); !exists {
-		t.Fatal("registry authority removed after cleanup preflight failure")
+		t.Fatal("registry authority removed after delete error")
 	}
 }
 
-func TestServerDeleteReportsPartialResultAfterComputeDeletion(t *testing.T) {
-	createServerReadFixture(t)
-	stPath := config.ServerStatePath("demoapp", "webapp")
-	st, err := state.Load(stPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.ExampleServer("demoapp", "webapp")
-	creds, err := credentials.LoadPartial(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	creds.Tailscale = deletePartialSecret
-	if err := credentials.Save(cfg, creds); err != nil {
-		t.Fatal(err)
-	}
-	st.Tailscale.NodeID = deletePreflightNodeID
-	st.Tailscale.Name = deletePreflightDeviceName
-	st.Tailscale.Tags = append([]string(nil), cfg.Access.Tailscale.Tags...)
-	if err := state.Save(stPath, st); err != nil {
-		t.Fatal(err)
-	}
-
-	client := &sequencedDeleteTailscale{
-		devices: []mesh.Device{{
-			ID:       deletePreflightNodeID,
-			NodeID:   deletePreflightNodeID,
-			Name:     deletePreflightDeviceName + ".tail.ts.net",
-			Hostname: deletePreflightDeviceName,
-			Tags:     append([]string(nil), st.Tailscale.Tags...),
-		}},
-		deviceErrors: []error{nil, fmt.Errorf(deletePartialSecretErrorFormat, deletePartialSecret, deletePreflightUnauthorizedError())},
-	}
-	provider := &powerDeleteFakeProvider{}
-	var out bytes.Buffer
-	a := &app{
-		stdout:    &out,
-		stderr:    io.Discard,
-		project:   "demoapp",
-		provider:  "hetzner",
-		yes:       true,
+func newDeletePreflightApp(t *testing.T, provider *powerDeleteFakeProvider, client *sequencedDeleteTailscale, out *bytes.Buffer) *app {
+	t.Helper()
+	return &app{
+		stdout: out, stderr: io.Discard, project: "demoapp", provider: "hetzner", yes: true,
 		providers: providerRegistryForPower(t, provider),
 		services: serviceHooks{cleanupClients: func(serverDeleteCleanup) serverCleanupClients {
 			return serverCleanupClients{Tailscale: client}
 		}},
 	}
+}
 
-	err = a.runServerDelete(context.Background(), "webapp")
-	if err == nil {
-		t.Fatal("partial delete returned success")
+func TestServerDeleteRejectsExternalPreflightBeforeProviderMutation(t *testing.T) {
+	stPath, _, _ := seedDeletePreflightState(t, false)
+	provider := &powerDeleteFakeProvider{}
+	client := &sequencedDeleteTailscale{deviceErrors: []error{deletePreflightUnauthorizedError()}}
+	var out bytes.Buffer
+	err := newDeletePreflightApp(t, provider, client, &out).runServerDelete(context.Background(), "webapp")
+	if err == nil || !strings.Contains(err.Error(), "before compute deletion") || provider.deleted || out.Len() != 0 {
+		t.Fatalf("err=%v deleted=%t out=%q", err, provider.deleted, out.String())
 	}
-	if !provider.deleted || provider.deletedCount != 1 {
-		t.Fatalf("provider delete count = %d", provider.deletedCount)
+	assertServerRetainedAfterDeleteFailure(t, stPath)
+}
+
+func TestServerDeleteReportsPartialResultAfterComputeDeletion(t *testing.T) {
+	stPath, _, st := seedDeletePreflightState(t, true)
+	client := &sequencedDeleteTailscale{
+		devices: []mesh.Device{{
+			ID: deletePreflightNodeID, NodeID: deletePreflightNodeID,
+			Name: deletePreflightDeviceName + ".tail.ts.net", Hostname: deletePreflightDeviceName,
+			Tags: append([]string(nil), st.Tailscale.Tags...),
+		}},
+		deviceErrors: []error{nil, fmt.Errorf(deletePartialSecretErrorFormat, deletePartialSecret, deletePreflightUnauthorizedError())},
 	}
+	provider := &powerDeleteFakeProvider{}
+	var out bytes.Buffer
+	err := newDeletePreflightApp(t, provider, client, &out).runServerDelete(context.Background(), "webapp")
+	if err == nil || !provider.deleted || provider.deletedCount != 1 {
+		t.Fatalf("err=%v deleted=%t count=%d", err, provider.deleted, provider.deletedCount)
+	}
+	assertPartialDeleteRow(t, out.Bytes(), err)
+	assertServerRetainedAfterDeleteFailure(t, stPath)
+}
+
+func assertPartialDeleteRow(t *testing.T, body []byte, deleteErr error) {
+	t.Helper()
 	var row struct {
 		Status                   string                         `json:"status"`
 		Action                   string                         `json:"action"`
@@ -153,8 +136,8 @@ func TestServerDeleteReportsPartialResultAfterComputeDeletion(t *testing.T) {
 		NextAction               string                         `json:"next_action"`
 		RemainingExternalCleanup []serverDeleteExternalResource `json:"remaining_external_cleanup"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("partial output is not JSON: %v\n%s", err, out.String())
+	if err := json.Unmarshal(body, &row); err != nil {
+		t.Fatalf("partial output is not JSON: %v\n%s", err, body)
 	}
 	if row.Status != deletePartialExpectedStatus || row.Action != deletePartialExpectedAction || row.FailureStage != deletePartialExpectedStage {
 		t.Fatalf("partial identity = %+v", row)
@@ -165,21 +148,11 @@ func TestServerDeleteReportsPartialResultAfterComputeDeletion(t *testing.T) {
 	if !strings.Contains(row.Error, deletePreflightUnauthorizedStatus) || !strings.Contains(row.NextAction, deletePartialNextActionFragment) {
 		t.Fatalf("partial guidance = %+v", row)
 	}
-	if strings.Contains(row.Error, deletePartialSecret) || strings.Contains(err.Error(), deletePartialSecret) {
-		t.Fatalf("partial failure exposed credential: row=%q error=%q", row.Error, err)
+	if strings.Contains(row.Error, deletePartialSecret) || strings.Contains(deleteErr.Error(), deletePartialSecret) {
+		t.Fatalf("partial failure exposed credential: row=%q error=%q", row.Error, deleteErr)
 	}
 	if len(row.RemainingExternalCleanup) != 1 || row.RemainingExternalCleanup[0].ID != deletePreflightNodeID {
 		t.Fatalf("remaining cleanup = %+v", row.RemainingExternalCleanup)
-	}
-	if exists, existsErr := state.Exists(config.Expand(stPath)); existsErr != nil || !exists {
-		t.Fatalf("state retained = %t, error = %v", exists, existsErr)
-	}
-	registry, err := state.LoadRegistry(config.RegistryPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, exists := registry.Find("demoapp", "webapp"); !exists {
-		t.Fatal("registry authority removed after partial delete")
 	}
 }
 

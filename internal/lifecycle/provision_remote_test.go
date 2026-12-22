@@ -40,8 +40,25 @@ func TestRunBootstrapsTunnelAndLockdownOverRemote(t *testing.T) {
 	if r.scripts[6] != OpenSSHDisableScript(cfg.Admin.Username, nil) {
 		t.Fatalf("last remote script is not the OpenSSH-off step: %q", r.scripts[6])
 	}
-	if r.scripts[0] != "true" || r.scripts[1] != AdminPasswordScript(cfg.Admin.Username) || !strings.Contains(r.scripts[2], "cloudflared") || !strings.Contains(r.scripts[3], "serverpro-bootstrap-tools") || !strings.Contains(r.scripts[3], "@earendil-works/pi-coding-agent") || !strings.Contains(r.scripts[3], "bootstrap packages apply --yes") || !strings.Contains(r.scripts[3], "bootstrap packages upgrade --yes") || !strings.Contains(r.scripts[3], "mise --yes install") || !strings.Contains(r.scripts[3], "SERVERPRO_BOOTSTRAP_TMUX_VERSION") || !strings.Contains(r.scripts[4], "ufw default deny outgoing") || !strings.Contains(r.scripts[4], "ufw allow out 7844/tcp") {
-		t.Fatalf("unexpected remote scripts: %q", r.scripts)
+	assertRemoteBootstrapAndLockdownScripts(t, r, cfg)
+}
+
+func assertRemoteBootstrapAndLockdownScripts(t *testing.T, r *fakeRemote, cfg config.Config) {
+	t.Helper()
+	if r.scripts[0] != "true" || r.scripts[1] != AdminPasswordScript(cfg.Admin.Username) || !strings.Contains(r.scripts[2], "cloudflared") {
+		t.Fatalf("unexpected probe, password, or tunnel script: %q", r.scripts)
+	}
+	for _, want := range []string{
+		"serverpro-bootstrap-tools", "@earendil-works/pi-coding-agent",
+		"bootstrap packages apply --yes", "bootstrap packages upgrade --yes",
+		"mise --yes install", "SERVERPRO_BOOTSTRAP_TMUX_VERSION",
+	} {
+		if !strings.Contains(r.scripts[3], want) {
+			t.Fatalf("bootstrap script missing %q: %q", want, r.scripts[3])
+		}
+	}
+	if !strings.Contains(r.scripts[4], "ufw default deny outgoing") || !strings.Contains(r.scripts[4], "ufw allow out 7844/tcp") {
+		t.Fatalf("unexpected lockdown script: %q", r.scripts[4])
 	}
 }
 

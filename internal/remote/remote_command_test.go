@@ -74,7 +74,8 @@ func TestRunTailscaleSSHIncludesOutputOnFailure(t *testing.T) {
 }
 
 func TestRemoteShellCommandPreservesMultilineScript(t *testing.T) {
-	cmd := exec.Command("sh", "-c", remoteShellCommand("set -eu\nprintf '%s' ok"))
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(remoteShellCommand("set -eu\nprintf '%s' ok"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("remote shell command failed: %v\n%s", err, out)

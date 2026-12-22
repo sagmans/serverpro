@@ -30,27 +30,46 @@ func TestRunCreatesServerThroughComputeProviderAndWritesGenericState(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if provider.request.Intent.Namespace != "prod" || provider.request.Intent.Server != "web" || provider.request.Intent.Name != "prod-web" {
-		t.Fatalf("bad intent identity: %+v", provider.request.Intent)
+	assertGenericComputeRequestAndState(t, provider, st, path)
+}
+
+func assertGenericComputeRequestAndState(t *testing.T, provider *recordingCompute, st state.State, path string) {
+	t.Helper()
+	assertGenericComputeIntent(t, provider)
+	assertGenericComputeBootstrap(t, provider)
+	assertGenericComputeState(t, st, path)
+}
+
+func assertGenericComputeIntent(t *testing.T, provider *recordingCompute) {
+	t.Helper()
+	intent := provider.request.Intent
+	if intent.Namespace != "prod" || intent.Server != "web" || intent.Name != "prod-web" {
+		t.Fatalf("bad intent identity: %+v", intent)
 	}
-	if provider.request.Intent.Location != "fsn1" || provider.request.Intent.Size != "cx23" || provider.request.Intent.Image != "ubuntu-24.04" {
-		t.Fatalf("bad generic catalog values: %+v", provider.request.Intent)
+	if intent.Location != "fsn1" || intent.Size != "cx23" || intent.Image != "ubuntu-24.04" {
+		t.Fatalf("bad generic catalog values: %+v", intent)
 	}
-	if provider.request.Intent.Labels["serverpro-namespace"] != "prod" || provider.request.Intent.Labels["serverpro-server"] != "web" {
-		t.Fatalf("missing provider ownership labels: %+v", provider.request.Intent.Labels)
+	if intent.Labels["serverpro-namespace"] != "prod" || intent.Labels["serverpro-server"] != "web" || intent.Labels["project"] != "" {
+		t.Fatalf("unexpected provider ownership labels: %+v", intent.Labels)
 	}
-	if provider.request.Intent.Labels["project"] != "" {
-		t.Fatalf("ambiguous project label leaked into compute intent: %+v", provider.request.Intent.Labels)
-	}
-	if !strings.Contains(provider.request.BootstrapData, "tskey-auth-created") || strings.Contains(provider.request.BootstrapData, testAdminPassword) {
+}
+
+func assertGenericComputeBootstrap(t *testing.T, provider *recordingCompute) {
+	t.Helper()
+	data := provider.request.BootstrapData
+	if !strings.Contains(data, "tskey-auth-created") || strings.Contains(data, testAdminPassword) {
 		t.Fatalf("bootstrap data missing secure access setup")
 	}
-	if strings.Contains(provider.request.BootstrapData, testTailscaleAPIToken) || strings.Contains(provider.request.BootstrapData, testCloudflareAPIToken) {
+	if strings.Contains(data, testTailscaleAPIToken) || strings.Contains(data, testCloudflareAPIToken) {
 		t.Fatalf("bootstrap data leaked provider token")
 	}
 	if provider.request.Account.Name != "prod" || provider.request.Account.Token != "h" {
 		t.Fatalf("compute account was not passed to provider: %+v", provider.request.Account)
 	}
+}
+
+func assertGenericComputeState(t *testing.T, st state.State, path string) {
+	t.Helper()
 	policyID, found := compute.ManagedResourceID(st.Compute.ManagedResources, compute.ManagedResourceAccessPolicy)
 	if st.Compute.Provider != "hetzner" || st.Compute.Account != "" || st.Compute.ID != "2" || !found || policyID != "1" || len(st.Compute.ProviderState) != 0 {
 		t.Fatalf("generic compute state missing: %+v", st.Compute)

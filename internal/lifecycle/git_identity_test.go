@@ -210,7 +210,8 @@ install() {
 `
 	// A decoy HOME makes the stub reject any Git call that skips TARGET_HOME.
 	decoyHome := filepath.Join(home, rewriteFixtureDecoyDir)
-	cmd := exec.Command("bash", "-c", harness+cleanupScript)
+	cmd := exec.Command("bash", "-s")
+	cmd.Stdin = strings.NewReader(harness + cleanupScript)
 	cmd.Env = append(os.Environ(), "HOME="+decoyHome, "FIXTURE_HOME="+home, "FIXTURE_CONFIG="+configPath, "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return cmd.Run()
 }

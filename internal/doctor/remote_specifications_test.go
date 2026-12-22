@@ -36,7 +36,8 @@ func TestRemoteSupportedPlatformCommandExecutableMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			command := strings.ReplaceAll(remoteSupportedPlatformCommand(), "/etc/os-release", shell.Quote(releasePath))
-			cmd := exec.Command("bash", "-c", command)
+			cmd := exec.Command("bash", "-s")
+			cmd.Stdin = strings.NewReader(command)
 			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ARCHITECTURE="+tc.architecture)
 			err := cmd.Run()
 			if tc.wantOK && err != nil {

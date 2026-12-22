@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sagmans/serverpro/internal/config"
 	"github.com/sagmans/serverpro/internal/provider/tailscale"
@@ -66,26 +65,27 @@ func TestTailnetReconcileDryRunProtectsOnlyMatchingTailnetState(t *testing.T) {
 		SSHRules:  []tailscale.SSHRule{{Action: "check", Dst: []string{"tag:serverpro-stale"}}},
 	}}
 	var out bytes.Buffer
-	a := &app{stdout: &out, stderr: io.Discard, dryRun: true, nonInteractive: true, services: serviceHooks{
-		tailnetPolicyClient: func(string, string) tailnetPolicyClient { return client },
-	}}
-	t.Setenv("SERVERPRO_TAILSCALE_TOKEN", "secret")
-	cmd := a.tailnetReconcileCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"example.ts.net"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	a := newTestTailnetReconcileApp(t, client, &out, true, false)
+	var row tailnetReconcileRow
+	executeCobraJSON(t, a.tailnetReconcileCmd(), &out, &row, "example.ts.net")
 	if !slices.Contains(client.plannedProtected, "tag:serverpro-registered") || slices.Contains(client.plannedProtected, "tag:serverpro-other") || client.applyCalls != 0 {
 		t.Fatalf("protected=%v applyCalls=%d", client.plannedProtected, client.applyCalls)
 	}
-	var row tailnetReconcileRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("output=%s err=%v", out.String(), err)
-	}
 	if row.Status != "planned" || !row.DryRun || len(row.TagOwners) != 1 || len(row.SSHRules) != 1 {
 		t.Fatalf("row=%+v", row)
+	}
+}
+
+func newTestTailnetReconcileApp(t *testing.T, client *fakeTailnetPolicyClient, out *bytes.Buffer, dryRun, yes bool) *app {
+	t.Helper()
+	t.Setenv("SERVERPRO_TAILSCALE_TOKEN", "secret")
+	stdout := io.Discard
+	if out != nil {
+		stdout = out
+	}
+	return &app{
+		stdout: stdout, stderr: io.Discard, dryRun: dryRun, yes: yes, nonInteractive: true,
+		services: serviceHooks{tailnetPolicyClient: func(string, string) tailnetPolicyClient { return client }},
 	}
 }
 
@@ -141,23 +141,11 @@ func TestTailnetReconcileCompletesWithoutApplyWhenPlanIsEmpty(t *testing.T) {
 	createTestHome(t)
 	client := &fakeTailnetPolicyClient{}
 	var out bytes.Buffer
-	a := &app{stdout: &out, stderr: io.Discard, nonInteractive: true, services: serviceHooks{
-		tailnetPolicyClient: func(string, string) tailnetPolicyClient { return client },
-	}}
-	t.Setenv("SERVERPRO_TAILSCALE_TOKEN", "secret")
-	cmd := a.tailnetReconcileCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"example.ts.net"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if client.applyCalls != 0 {
-		t.Fatalf("apply calls=%d", client.applyCalls)
-	}
+	a := newTestTailnetReconcileApp(t, client, &out, false, false)
 	var row tailnetReconcileRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil || row.Status != "complete" || row.DryRun {
-		t.Fatalf("row=%+v err=%v output=%s", row, err, out.String())
+	executeCobraJSON(t, a.tailnetReconcileCmd(), &out, &row, "example.ts.net")
+	if client.applyCalls != 0 || row.Status != "complete" || row.DryRun {
+		t.Fatalf("applyCalls=%d row=%+v", client.applyCalls, row)
 	}
 }
 
@@ -165,23 +153,14 @@ func TestTailnetReconcileAppliesWithExplicitApproval(t *testing.T) {
 	createTestHome(t)
 	client := &fakeTailnetPolicyClient{plan: tailscale.ServerproPolicyReconcilePlan{TagOwners: []string{"tag:serverpro-stale"}}}
 	var out bytes.Buffer
-	a := &app{stdout: &out, stderr: io.Discard, yes: true, nonInteractive: true, services: serviceHooks{
-		tailnetPolicyClient: func(string, string) tailnetPolicyClient { return client },
-	}}
-	t.Setenv("SERVERPRO_TAILSCALE_TOKEN", "secret")
-	cmd := a.tailnetReconcileCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"example.ts.net"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	a := newTestTailnetReconcileApp(t, client, &out, false, true)
+	var row tailnetReconcileRow
+	executeCobraJSON(t, a.tailnetReconcileCmd(), &out, &row, "example.ts.net")
 	if client.applyCalls != 1 || !reflect.DeepEqual(client.plannedProtected, client.appliedProtected) || !reflect.DeepEqual(client.plan, client.appliedPlan) {
 		t.Fatalf("applyCalls=%d plannedProtected=%v appliedProtected=%v appliedPlan=%+v", client.applyCalls, client.plannedProtected, client.appliedProtected, client.appliedPlan)
 	}
-	var row tailnetReconcileRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil || row.Status != "complete" || len(row.TagOwners) != 1 {
-		t.Fatalf("row=%+v err=%v output=%s", row, err, out.String())
+	if row.Status != "complete" || len(row.TagOwners) != 1 {
+		t.Fatalf("row=%+v", row)
 	}
 }
 
@@ -225,14 +204,10 @@ func TestTailnetReconcileFailsClosedOnUnknownTailnetIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &fakeTailnetPolicyClient{}
-	a := &app{stdout: io.Discard, stderr: io.Discard, dryRun: true, nonInteractive: true, services: serviceHooks{
-		tailnetPolicyClient: func(string, string) tailnetPolicyClient { return client },
-	}}
-	t.Setenv("SERVERPRO_TAILSCALE_TOKEN", "secret")
-	cmd := a.tailnetReconcileCmd()
-	cmd.SetArgs([]string{"example.ts.net"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "tailnet identity") || client.plannedProtected != nil {
-		t.Fatalf("unknown tailnet identity did not fail closed: err=%v protected=%v", err, client.plannedProtected)
+	a := newTestTailnetReconcileApp(t, client, nil, true, false)
+	executeCobraExpectError(t, a.tailnetReconcileCmd(), "tailnet identity", "example.ts.net")
+	if client.plannedProtected != nil {
+		t.Fatalf("unknown tailnet identity planned protected=%v", client.plannedProtected)
 	}
 }
 
@@ -244,29 +219,19 @@ func TestTailnetReconcileWaitsForMatchingTailnetPolicyOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &fakeTailnetPolicyClient{planCalled: make(chan struct{})}
-	a := &app{stdout: io.Discard, stderr: io.Discard, dryRun: true, nonInteractive: true, services: serviceHooks{
-		tailnetPolicyClient: func(string, string) tailnetPolicyClient { return client },
-	}}
-	t.Setenv("SERVERPRO_TAILSCALE_TOKEN", "secret")
+	a := newTestTailnetReconcileApp(t, client, nil, true, false)
 	cmd := a.tailnetReconcileCmd()
 	cmd.SetArgs([]string{tailnet})
-	done := make(chan error, 1)
-	go func() { done <- cmd.Execute() }()
-	select {
-	case <-client.planCalled:
-		unlock()
-		// The command error explains how reconcile got past the lock.
-		t.Fatalf("reconcile planned while matching tailnet lock was held: %v", <-done)
-	case <-time.After(serverOperationLockProbe):
-	}
-	unlock()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("reconcile did not resume after tailnet lock release: %v", err)
+	err = waitAfterLockProbe(t, unlock, cmd.Execute, func() {
+		select {
+		case <-client.planCalled:
+			unlock()
+			t.Fatal("reconcile planned while matching tailnet lock was held")
+		default:
 		}
-	case <-time.After(time.Second):
-		t.Fatal("reconcile did not resume after tailnet lock release")
+	})
+	if err != nil {
+		t.Fatalf("reconcile did not resume after tailnet lock release: %v", err)
 	}
 }
 
@@ -279,15 +244,9 @@ func TestTailnetReconcileFailsClosedOnUnreadableRegisteredState(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &fakeTailnetPolicyClient{}
-	a := &app{stdout: io.Discard, stderr: io.Discard, dryRun: true, nonInteractive: true, services: serviceHooks{
-		tailnetPolicyClient: func(string, string) tailnetPolicyClient { return client },
-	}}
-	t.Setenv("SERVERPRO_TAILSCALE_TOKEN", "secret")
-	cmd := a.tailnetReconcileCmd()
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"example.ts.net"})
-	if err := cmd.Execute(); err == nil || client.plannedProtected != nil {
-		t.Fatalf("expected fail-closed state error, err=%v protected=%v", err, client.plannedProtected)
+	a := newTestTailnetReconcileApp(t, client, nil, true, false)
+	executeCobraExpectError(t, a.tailnetReconcileCmd(), "", "example.ts.net")
+	if client.plannedProtected != nil {
+		t.Fatalf("expected no planning on fail-closed state error, protected=%v", client.plannedProtected)
 	}
 }

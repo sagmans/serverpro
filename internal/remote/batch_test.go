@@ -14,7 +14,9 @@ import (
 
 func TestBatchScriptRunsEveryCommandAndFramesResults(t *testing.T) {
 	commands := []BatchCommand{{Script: "printf first"}, {Script: "printf second >&2; exit 7"}}
-	out, err := exec.Command("sh", "-c", batchScript(commands)).CombinedOutput()
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(batchScript(commands))
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("batch script failed: %v\n%s", err, out)
 	}
@@ -32,7 +34,9 @@ func TestBatchScriptRunsEveryCommandAndFramesResults(t *testing.T) {
 
 func TestBatchScriptBoundsEachCommandOutput(t *testing.T) {
 	command := fmt.Sprintf("yes x | head -c %d", maxBatchCommandOutputBytes+1)
-	out, err := exec.Command("sh", "-c", batchScript([]BatchCommand{{Script: command}})).CombinedOutput()
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(batchScript([]BatchCommand{{Script: command}}))
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("batch script failed: %v\n%s", err, out)
 	}

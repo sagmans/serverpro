@@ -47,7 +47,7 @@ func TestBatchReplayRejectsUnplannedReadWithoutSourceFallback(t *testing.T) {
 	}
 }
 
-func TestRemoteReadPlanDeclaresConditionalAndConfiguredReads(t *testing.T) {
+func TestRemoteReadPlanDeclaresNoneIngressReads(t *testing.T) {
 	cfg := config.Example("prod")
 	cfg.Network.Ingress = "none"
 	plan := buildRemoteReadPlan(cfg, Options{})
@@ -66,9 +66,12 @@ func TestRemoteReadPlanDeclaresConditionalAndConfiguredReads(t *testing.T) {
 	if plan.allowsLive(tunnel.UpgradeScript()) || plan.allowsLive(tunnel.PinRepairScript()) || !plan.allowsLive(tunnel.UnmanagedRepairScript()) {
 		t.Fatal("want only the unmanaged cloudflared repair without ingress")
 	}
+}
 
+func TestRemoteReadPlanDeclaresCloudflareTunnelReads(t *testing.T) {
+	cfg := config.Example("prod")
 	cfg.Network.Ingress = "cloudflare-tunnel"
-	plan = buildRemoteReadPlan(cfg, Options{})
+	plan := buildRemoteReadPlan(cfg, Options{})
 	if !plan.hasRead(tunnel.CheckCommand()) || !plan.hasRead(tunnel.PinCheckCommand()) {
 		t.Fatalf("want the managed cloudflared and pin reads with ingress: %+v", plan.commands)
 	}

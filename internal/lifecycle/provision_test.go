@@ -41,15 +41,29 @@ func TestRunCreatesJITAuthKeyAndNeverStoresSecrets(t *testing.T) {
 	if !ts.created || !strings.Contains(strings.Join(ts.calls, ","), "delete-key") {
 		t.Fatalf("expected JIT auth key create/delete calls, got %v", ts.calls)
 	}
-	if !strings.Contains(h.userData, "tskey-auth-created") {
+	assertCloudInitSealedAuthKey(t, h.userData)
+	assertAdminPasswordRunFirst(t, r, cfg.Admin.Username)
+	assertProvisionedStateSecretFree(t, st, statePath)
+}
+
+func assertCloudInitSealedAuthKey(t *testing.T, userData string) {
+	t.Helper()
+	if !strings.Contains(userData, "tskey-auth-created") {
 		t.Fatal("cloud-init missing JIT auth key")
 	}
-	if strings.Contains(h.userData, testAdminPassword) || strings.Contains(h.userData, "hashed_passwd") || !strings.Contains(h.userData, "lock_passwd: true") {
-		t.Fatalf("cloud-init must create the admin locked, without password material:\n%s", h.userData)
+	if strings.Contains(userData, testAdminPassword) || strings.Contains(userData, "hashed_passwd") || !strings.Contains(userData, "lock_passwd: true") {
+		t.Fatalf("cloud-init must create the admin locked, without password material:\n%s", userData)
 	}
+	if strings.Contains(userData, testTailscaleAPIToken) || strings.Contains(userData, testCloudflareAPIToken) {
+		t.Fatal("cloud-init leaked provider token")
+	}
+}
+
+func assertAdminPasswordRunFirst(t *testing.T, r *fakeRemote, username string) {
+	t.Helper()
 	setPassword := -1
 	for i, script := range r.scripts {
-		if script == AdminPasswordScript(cfg.Admin.Username) {
+		if script == AdminPasswordScript(username) {
 			setPassword = i
 			break
 		}
@@ -59,9 +73,10 @@ func TestRunCreatesJITAuthKeyAndNeverStoresSecrets(t *testing.T) {
 	if setPassword != 1 || r.scripts[0] != "true" || len(r.inputs) != 1 || r.inputs[0] != AdminPasswordInput(testAdminPassword) {
 		t.Fatalf("admin password not set first after readiness: scripts=%q inputs=%d", r.scripts, len(r.inputs))
 	}
-	if strings.Contains(h.userData, testTailscaleAPIToken) || strings.Contains(h.userData, testCloudflareAPIToken) {
-		t.Fatal("cloud-init leaked provider token")
-	}
+}
+
+func assertProvisionedStateSecretFree(t *testing.T, st state.State, statePath string) {
+	t.Helper()
 	if st.Compute.ID != "2" || st.Tailscale.NodeID != "d1" || st.Tailscale.AuthKeyID != "" || st.Cloudflare.TunnelID != "tun1" {
 		t.Fatalf("bad state: %+v", st)
 	}

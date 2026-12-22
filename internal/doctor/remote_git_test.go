@@ -239,7 +239,8 @@ func (f doctorGitCommandFixture) writeExecutable(t *testing.T, name, body string
 // run starts with a decoy HOME so a command that loses the admin home is
 // rejected by the stub instead of touching the developer's real home.
 func (f doctorGitCommandFixture) run(script string) error {
-	cmd := exec.Command("sh", "-c", script)
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(script)
 	cmd.Env = append(os.Environ(), "HOME="+f.decoyHome, "DOCTOR_GIT_HOME="+f.home, "PATH="+f.binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return cmd.Run()
 }

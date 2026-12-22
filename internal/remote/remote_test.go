@@ -19,7 +19,7 @@ func bootstrapInputFixture(t *testing.T, password string) (string, string, strin
 
 func TestSudoBootstrapExecutesScriptWithSeparateInput(t *testing.T) {
 	dir, outPath, script := bootstrapInputFixture(t, "correct horse battery staple")
-	cmd := testShellCommand(sudoBootstrapCommand(), dir)
+	cmd := testShellCommand(t, sudoBootstrapCommand(), dir)
 	cmd.Stdin = strings.NewReader(sudoPayloadWithInput(script, "script-stdin-value", "correct horse battery staple"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bootstrap failed: %v\n%s", err, out)
@@ -74,8 +74,13 @@ exit 1
 	}
 }
 
-func testShellCommand(script, pathDir string) *exec.Cmd {
-	cmd := exec.Command("sh", "-c", script)
+func testShellCommand(t *testing.T, script, pathDir string) *exec.Cmd {
+	t.Helper()
+	scriptPath := filepath.Join(t.TempDir(), "cmd.sh")
+	if err := os.WriteFile(scriptPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", scriptPath)
 	cmd.Env = append(os.Environ(), "PATH="+pathDir+":"+os.Getenv("PATH"))
 	return cmd
 }

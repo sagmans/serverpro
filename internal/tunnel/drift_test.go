@@ -92,7 +92,9 @@ func TestPinCheckCommandRequiresExactServerproPin(t *testing.T) {
 				}
 			}
 			command := strings.ReplaceAll(PinCheckCommand(), cloudflaredAPTPreferencesPath, pinPath)
-			out, err := exec.Command("sh", "-c", command).CombinedOutput()
+			cmd := exec.Command("sh", "-s")
+			cmd.Stdin = strings.NewReader(command)
+			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.wantOK || !strings.Contains(string(out), tc.wantOut) {
 				t.Fatalf("pin check err=%v output=%q, want ok=%v containing %q", err, out, tc.wantOK, tc.wantOut)
 			}

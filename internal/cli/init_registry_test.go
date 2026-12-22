@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"io"
 	"path/filepath"
 	"strings"
@@ -15,17 +14,7 @@ func TestCreateSetupWritesRegistryEntry(t *testing.T) {
 	dir := createTestHome(t)
 	cfgPath := filepath.Join(dir, "serverpro.yaml")
 	a := &app{configPath: cfgPath, stdin: strings.NewReader(createPromptInput()), stdout: io.Discard}
-	cfg, stPath, unlock, err := a.prepareConfigForCreate(context.Background(), "demo", "web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	if _, _, err := a.ensureCredentials(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.upsertRegistryEntry(cfg, stPath); err != nil {
-		t.Fatal(err)
-	}
+	runPreparedCreateSetup(t, a, "demo", "web")
 	reg, err := state.LoadRegistry(config.RegistryPath())
 	if err != nil {
 		t.Fatal(err)

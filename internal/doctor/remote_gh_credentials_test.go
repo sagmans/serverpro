@@ -254,7 +254,8 @@ func TestGHCredentialReadCommandRealCurl(t *testing.T) {
 
 func (f doctorGitCommandFixture) runOutput(t *testing.T, script string) string {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", script)
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(script)
 	cmd.Env = append(os.Environ(), "DOCTOR_GIT_HOME="+f.home, "PATH="+f.binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.Output()
 	if err != nil {

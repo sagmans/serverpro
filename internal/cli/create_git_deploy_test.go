@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
@@ -55,14 +54,11 @@ func TestCreateOptionalGitDeployAccessGenerateAndVerify(t *testing.T) {
 			if got.Git.Access != config.GitAccessDeployKey || got.Git.DeployRepository != "git@github.com:owner/repo.git" {
 				t.Fatalf("doctor git intent = %+v", got.Git)
 			}
-			return doctor.Report{Results: []doctor.Result{{Name: "smoke", Scope: "test", Status: doctor.Pass, Evidence: "ok"}}}
+			return smokeDoctorReport()
 		},
 	}}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{"web"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	var report doctor.Report
+	executeCobraJSON(t, a.serverCreateCmd(), &out, &report, "web")
 	wantCalls := []string{"runProvision", "verifyGitDeployAccess", "generateGitDeployKey", "verifyGitDeployAccess", "doctorReport"}
 	if !reflect.DeepEqual(calls, wantCalls) {
 		t.Fatalf("calls = %v, want %v", calls, wantCalls)
@@ -77,21 +73,11 @@ func TestCreateOptionalGitDeployAccessGenerateAndVerify(t *testing.T) {
 	if saved.Git.Access != config.GitAccessDeployKey || saved.Git.DeployRepository != verifiedRepo {
 		t.Fatalf("persisted deploy intent = %+v", saved.Git)
 	}
-	var report doctor.Report
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-		t.Fatalf("create stdout is not one JSON report: %v\n%s", err, out.String())
-	}
-	combined := out.String() + progress.String()
-	for _, want := range []string{"Set up Git SSH deploy access for a private GitHub repo? [Y/n]", "read-only deploy key", "ssh-ed25519 AAAATEST", "Git deploy access verified", "progress phase=preflight", "progress phase=provision", "progress phase=git-deploy", "progress phase=doctor", "attempt=1"} {
-		if !strings.Contains(combined, want) {
-			t.Fatalf("create output missing %q:\n%s", want, combined)
-		}
-	}
-	for _, line := range strings.Split(progress.String(), "\n") {
-		if strings.HasPrefix(line, "progress ") && (strings.Contains(line, "correct horse battery staple") || strings.Contains(line, "git@github.com:owner/repo.git")) {
-			t.Fatalf("progress leaked user data: %q", line)
-		}
-	}
+	assertOutputContainsAndProgressSafe(t, &out, &progress, []string{"correct horse battery staple", "git@github.com:owner/repo.git"}, "Set up Git SSH deploy access for a private GitHub repo? [Y/n]", "read-only deploy key", "ssh-ed25519 AAAATEST", "Git deploy access verified", "progress phase=preflight", "progress phase=provision", "progress phase=git-deploy", "progress phase=doctor", "attempt=1")
+}
+
+func smokeDoctorReport() doctor.Report {
+	return doctor.Report{Results: []doctor.Result{{Name: "smoke", Scope: "test", Status: doctor.Pass, Evidence: "ok"}}}
 }
 
 func TestCreateGitAccountAccessRunsDoctorWithPersistedIntent(t *testing.T) {
@@ -118,14 +104,10 @@ func TestCreateGitAccountAccessRunsDoctorWithPersistedIntent(t *testing.T) {
 			if got.Git.Access != config.GitAccessAccountKey || got.Git.Identity.Name != "buzz" {
 				t.Fatalf("doctor received stale git intent: %+v", got.Git)
 			}
-			return doctor.Report{Results: []doctor.Result{{Name: "smoke", Scope: "test", Status: doctor.Pass, Evidence: "ok"}}}
+			return smokeDoctorReport()
 		},
 	}}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{"web"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	executeCobraOK(t, a.serverCreateCmd(), &out, "web")
 	if strings.Contains(out.String(), "ghp_test") {
 		t.Fatalf("create output leaked PAT:\n%s", out.String())
 	}
@@ -147,14 +129,10 @@ func TestCreateOptionalGitDeployAccessSkipsWhenDeclined(t *testing.T) {
 		},
 		doctorReport: func(context.Context, config.Config, state.State, credentials.Set, string) doctor.Report {
 			calls = append(calls, "doctorReport")
-			return doctor.Report{Results: []doctor.Result{{Name: "smoke", Scope: "test", Status: doctor.Pass, Evidence: "ok"}}}
+			return smokeDoctorReport()
 		},
 	}}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{"web"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	executeCobraOK(t, a.serverCreateCmd(), nil, "web")
 	if !reflect.DeepEqual(calls, []string{"runProvision", "doctorReport"}) {
 		t.Fatalf("calls = %v", calls)
 	}

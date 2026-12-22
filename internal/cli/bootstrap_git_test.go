@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -43,11 +42,8 @@ func TestBootstrapGitRunsDeployAccessByDefaultWhenInteractive(t *testing.T) {
 			return nil
 		},
 	}}
-	cmd := a.serverBootstrapCmd()
-	cmd.SetArgs([]string{"web", "git"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	var row serverBootstrapRow
+	executeCobraJSON(t, a.serverBootstrapCmd(), &out, &row, "web", "git")
 	wantCalls := []string{"bootstrap:git", "verifyGitDeployAccess", "generateGitDeployKey:git@github.com:owner/repo.git", "verifyGitDeployAccess"}
 	if !reflect.DeepEqual(calls, wantCalls) {
 		t.Fatalf("calls = %v, want %v", calls, wantCalls)
@@ -55,21 +51,7 @@ func TestBootstrapGitRunsDeployAccessByDefaultWhenInteractive(t *testing.T) {
 	if verifiedRepo != "git@github.com:owner/repo.git" {
 		t.Fatalf("repo = %q", verifiedRepo)
 	}
-	var row serverBootstrapRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("bootstrap stdout is not one JSON document: %v\n%s", err, out.String())
-	}
-	combined := out.String() + progress.String()
-	for _, want := range []string{"Set up Git SSH deploy access for a private GitHub repo? [Y/n]", "read-only deploy key", `"status": "complete"`, `"target": "git"`, "progress phase=bootstrap", "progress phase=git-deploy", "attempt=1"} {
-		if !strings.Contains(combined, want) {
-			t.Fatalf("output missing %q:\n%s", want, combined)
-		}
-	}
-	for _, line := range strings.Split(progress.String(), "\n") {
-		if strings.HasPrefix(line, "progress ") && (strings.Contains(line, "correct horse battery staple") || strings.Contains(line, "git@github.com:owner/repo.git")) {
-			t.Fatalf("progress leaked user data: %q", line)
-		}
-	}
+	assertOutputContainsAndProgressSafe(t, &out, &progress, []string{"correct horse battery staple", "git@github.com:owner/repo.git"}, "Set up Git SSH deploy access for a private GitHub repo? [Y/n]", "read-only deploy key", `"status": "complete"`, `"target": "git"`, "progress phase=bootstrap", "progress phase=git-deploy", "attempt=1")
 }
 
 func TestBootstrapGitSkipsDeployKeyWhenRepoAccessAlreadyWorks(t *testing.T) {

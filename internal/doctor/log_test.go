@@ -67,13 +67,8 @@ func TestReportSave(t *testing.T) {
 	}
 }
 
-func TestReportSaveRetentionPreservesForeignFiles(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	path, err := (Report{}).Save("team", "host")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Dir(path)
+func createForeignReportFixtures(t *testing.T, dir, baseReport string) []string {
+	t.Helper()
 	var preserved []string
 	for i, kind := range []string{"public", "symlink", "directory", "hardlink", "unrelated"} {
 		name := fmt.Sprintf("doctor-%032x.json", i)
@@ -81,13 +76,14 @@ func TestReportSaveRetentionPreservesForeignFiles(t *testing.T) {
 			name = "notes.json"
 		}
 		target := filepath.Join(dir, name)
+		var err error
 		switch kind {
 		case "symlink":
-			err = os.Symlink(path, target)
+			err = os.Symlink(baseReport, target)
 		case "directory":
 			err = os.Mkdir(target, 0700)
 		case "hardlink":
-			err = os.Link(path, target)
+			err = os.Link(baseReport, target)
 		default:
 			err = os.WriteFile(target, []byte("preserve"), 0600)
 		}
@@ -101,8 +97,13 @@ func TestReportSaveRetentionPreservesForeignFiles(t *testing.T) {
 		}
 		preserved = append(preserved, target)
 	}
-	var recent []string
-	for i := 0; i < 6; i++ {
+	return preserved
+}
+
+func createTimestampedReports(t *testing.T, dir string, count int) []string {
+	t.Helper()
+	var created []string
+	for i := 0; i < count; i++ {
 		target := filepath.Join(dir, fmt.Sprintf("doctor-%032x.json", i+20))
 		if err := os.WriteFile(target, nil, 0600); err != nil {
 			t.Fatal(err)
@@ -111,8 +112,20 @@ func TestReportSaveRetentionPreservesForeignFiles(t *testing.T) {
 		if err := os.Chtimes(target, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
-		recent = append(recent, target)
+		created = append(created, target)
 	}
+	return created
+}
+
+func TestReportSaveRetentionPreservesForeignFiles(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	path, err := (Report{}).Save("team", "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	preserved := createForeignReportFixtures(t, dir, path)
+	recent := createTimestampedReports(t, dir, 6)
 	latest, err := (Report{}).Save("team", "host")
 	if err != nil {
 		t.Fatal(err)

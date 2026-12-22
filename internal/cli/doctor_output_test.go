@@ -31,36 +31,46 @@ func TestDoctorOutputSummaryAndFull(t *testing.T) {
 				t.Fatalf("unsafe output: %s %s", &stdout, &stderr)
 			}
 			if full {
-				paths, err := filepath.Glob(filepath.Join(temp, "serverpro-*", "doctor", "test", "server", "doctor-*.json"))
-				if err != nil || len(paths) != 1 {
-					t.Fatalf("full mode did not persist report: %v %v", paths, err)
-				}
-				data, err := os.ReadFile(paths[0])
-				if err != nil || !bytes.Equal(data, stdout.Bytes()) {
-					t.Fatalf("full output and saved report differ: %v", err)
-				}
-				var got doctor.Report
-				if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || len(got.Results) != 2 || len(got.Inventory) != 1 {
-					t.Fatalf("full report: %s", &stdout)
-				}
+				assertFullDoctorOutput(t, temp, stdout.Bytes())
 				return
 			}
-			var got doctor.Summary
-			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
-			if got.Status != doctor.Fail || got.Counts.Pass != 1 || len(got.Results) != 1 {
-				t.Fatalf("summary=%+v", got)
-			}
-			data, err := os.ReadFile(got.ReportPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var saved doctor.Report
-			if err := json.Unmarshal(data, &saved); err != nil || len(saved.Results) != 2 || len(saved.Inventory) != 1 || strings.Contains(string(data), outputSecret) {
-				t.Fatalf("saved report: %s", data)
-			}
+			assertSummaryDoctorOutput(t, stdout.Bytes())
 		})
+	}
+}
+
+func assertFullDoctorOutput(t *testing.T, temp string, out []byte) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(temp, "serverpro-*", "doctor", "test", "server", "doctor-*.json"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("full mode did not persist report: %v %v", paths, err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil || !bytes.Equal(data, out) {
+		t.Fatalf("full output and saved report differ: %v", err)
+	}
+	var got doctor.Report
+	if err := json.Unmarshal(out, &got); err != nil || len(got.Results) != 2 || len(got.Inventory) != 1 {
+		t.Fatalf("full report: %s", out)
+	}
+}
+
+func assertSummaryDoctorOutput(t *testing.T, out []byte) {
+	t.Helper()
+	var got doctor.Summary
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != doctor.Fail || got.Counts.Pass != 1 || len(got.Results) != 1 {
+		t.Fatalf("summary=%+v", got)
+	}
+	data, err := os.ReadFile(got.ReportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved doctor.Report
+	if err := json.Unmarshal(data, &saved); err != nil || len(saved.Results) != 2 || len(saved.Inventory) != 1 || strings.Contains(string(data), outputSecret) {
+		t.Fatalf("saved report: %s", data)
 	}
 }
 

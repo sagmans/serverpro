@@ -17,23 +17,29 @@ func createDryRunConfigPath(t *testing.T) (string, string) {
 	return dir, filepath.Join(dir, "serverpro.yaml")
 }
 
-func TestCreateDryRunShowsPlanWithoutCredentials(t *testing.T) {
-	dir, cfgPath := createDryRunConfigPath(t)
+func runExampleCreateDryRun(t *testing.T, cfgPath string, mutate func(*config.Config)) string {
+	t.Helper()
 	cfg := config.Example("prod")
 	cfg.Cloudflare.AccountID = "acc"
-	cfg.Credentials.JSONPath = filepath.Join(dir, "namespaces", "prod", "servers", config.DefaultServer(), "credentials.json")
+	if mutate != nil {
+		mutate(&cfg)
+	}
 	if err := config.Save(cfgPath, cfg); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	a := &app{configPath: cfgPath, provider: "hetzner", dryRun: true, nonInteractive: true, stdout: &out}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{config.DefaultServer()})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "compute server") || strings.Contains(out.String(), "missing credentials") {
-		t.Fatalf("bad dry-run output: %s", out.String())
+	executeCobraOK(t, a.serverCreateCmd(), nil, config.DefaultServer())
+	return out.String()
+}
+
+func TestCreateDryRunShowsPlanWithoutCredentials(t *testing.T) {
+	dir, cfgPath := createDryRunConfigPath(t)
+	got := runExampleCreateDryRun(t, cfgPath, func(cfg *config.Config) {
+		cfg.Credentials.JSONPath = filepath.Join(dir, "namespaces", "prod", "servers", config.DefaultServer(), "credentials.json")
+	})
+	if !strings.Contains(got, "compute server") || strings.Contains(got, "missing credentials") {
+		t.Fatalf("bad dry-run output: %s", got)
 	}
 }
 
@@ -68,19 +74,7 @@ func TestCreateDryRunDoesNotRewritePartialConfig(t *testing.T) {
 
 func TestCreateDryRunDoesNotWriteStateOrRegistry(t *testing.T) {
 	dir := createTestHome(t)
-	cfgPath := filepath.Join(dir, "serverpro.yaml")
-	cfg := config.Example("prod")
-	cfg.Cloudflare.AccountID = "acc"
-	if err := config.Save(cfgPath, cfg); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	a := &app{configPath: cfgPath, provider: "hetzner", dryRun: true, nonInteractive: true, stdout: &out}
-	cmd := a.serverCreateCmd()
-	cmd.SetArgs([]string{config.DefaultServer()})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	runExampleCreateDryRun(t, filepath.Join(dir, "serverpro.yaml"), nil)
 	if _, err := os.Stat(config.ServerStatePath("prod", config.DefaultServer())); !os.IsNotExist(err) {
 		t.Fatalf("dry-run created state, stat err=%v", err)
 	}

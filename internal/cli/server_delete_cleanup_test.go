@@ -14,6 +14,13 @@ import (
 	"github.com/sagmans/serverpro/internal/state"
 )
 
+func assertClearedCleanupState(t *testing.T, label string, st state.State) {
+	t.Helper()
+	if st.Tailscale.NodeID != "" || st.Tailscale.AuthKeyID != "" || st.Cloudflare.TunnelID != "" || len(st.Tailscale.PolicyTagOwners) == 0 || !st.Tailscale.PolicySSHRule {
+		t.Fatalf("%s state lost global policy evidence or kept resources: %+v", label, st)
+	}
+}
+
 func TestDeleteTrackedExternalResourcesClearsAndSavesState(t *testing.T) {
 	createTestHome(t)
 	cfg := config.ExampleServer("demoapp", "webapp")
@@ -32,16 +39,12 @@ func TestDeleteTrackedExternalResourcesClearsAndSavesState(t *testing.T) {
 	if tailscaleClient.deletedDevice != "node-1" || tailscaleClient.deletedAuthKey != "key-owned" || cloudflareClient.deletedTunnel != "tun-1" {
 		t.Fatalf("cleanup calls tailscale=%+v cloudflare=%+v", tailscaleClient, cloudflareClient)
 	}
-	if updated.Tailscale.NodeID != "" || updated.Tailscale.AuthKeyID != "" || updated.Cloudflare.TunnelID != "" || len(updated.Tailscale.PolicyTagOwners) == 0 || !updated.Tailscale.PolicySSHRule {
-		t.Fatalf("returned state lost global policy evidence: %+v", updated)
-	}
+	assertClearedCleanupState(t, "returned", updated)
 	saved, err := state.Load(stPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Tailscale.NodeID != "" || saved.Tailscale.AuthKeyID != "" || saved.Cloudflare.TunnelID != "" || len(saved.Tailscale.PolicyTagOwners) == 0 || !saved.Tailscale.PolicySSHRule {
-		t.Fatalf("saved state lost global policy evidence: %+v", saved)
-	}
+	assertClearedCleanupState(t, "saved", saved)
 }
 
 func TestAppDeleteTrackedExternalResourcesUsesInjectedClients(t *testing.T) {
@@ -306,68 +309,51 @@ func TestDeleteTrackedExternalResourcesLeavesSSHOnlyPolicyUntouched(t *testing.T
 	}
 }
 
-func TestDeleteTrackedExternalResourcesDoesNotInferGlobalPolicyOwnershipFromRegistry(t *testing.T) {
+func saveCleanupPairWithSibling(t *testing.T, tags, siblingTags []string, siblingRule bool) (config.Config, string, state.State) {
+	t.Helper()
 	createTestHome(t)
 	cfg := config.ExampleServer("demoapp", "webapp")
-	cfg.Access.Tailscale.Tags = []string{"tag:serverpro-demoapp", "tag:serverpro-unique"}
+	cfg.Access.Tailscale.Tags = tags
 	stPath := config.ServerStatePath("demoapp", "webapp")
 	st := cleanupTestState()
-	st.Tailscale = state.TailscaleState{PolicyTagOwners: cfg.Access.Tailscale.Tags, PolicySSHRule: true, PolicySSHTags: cfg.Access.Tailscale.Tags}
+	st.Tailscale = state.TailscaleState{PolicyTagOwners: tags, PolicySSHRule: true, PolicySSHTags: tags}
 	st.Cloudflare = state.CloudflareState{}
 	if err := state.Save(stPath, st); err != nil {
 		t.Fatal(err)
 	}
 	siblingPath := config.ServerStatePath("demoapp", "api")
-	sibling := state.State{Namespace: "demoapp", Server: "api", Tailscale: state.TailscaleState{NodeID: "node-2", Tags: []string{"tag:serverpro-demoapp"}}}
+	sibling := state.State{Namespace: "demoapp", Server: "api", Tailscale: state.TailscaleState{NodeID: "node-2", Tags: siblingTags, PolicySSHRule: siblingRule}}
+	if siblingRule {
+		sibling.Tailscale.PolicySSHTags = siblingTags
+	}
 	if err := state.Save(siblingPath, sibling); err != nil {
 		t.Fatal(err)
 	}
-	if err := state.UpdateRegistry(config.RegistryPath(), func(reg *state.Registry) error {
-		reg.Upsert(state.RegistryEntry{Namespace: "demoapp", Server: "webapp", StatePath: stPath})
-		reg.Upsert(state.RegistryEntry{Namespace: "demoapp", Server: "api", StatePath: siblingPath})
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	tailscaleClient := &recordingCleanupTailscale{}
+	registerCleanupSiblings(t, stPath, siblingPath)
+	return cfg, stPath, st
+}
 
-	_, err := deleteTrackedExternalResources(context.Background(), serverDeleteCleanup{Config: cfg, StatePath: stPath, State: st}, serverCleanupClients{Tailscale: tailscaleClient})
-	if err != nil {
+func TestDeleteTrackedExternalResourcesDoesNotInferGlobalPolicyOwnershipFromRegistry(t *testing.T) {
+	cfg, stPath, st := saveCleanupPairWithSibling(t, []string{"tag:serverpro-demoapp", "tag:serverpro-unique"}, []string{"tag:serverpro-demoapp"}, false)
+	if _, err := deleteTrackedExternalResources(context.Background(), serverDeleteCleanup{Config: cfg, StatePath: stPath, State: st}, serverCleanupClients{Tailscale: &recordingCleanupTailscale{}}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestDeleteTrackedExternalResourcesKeepsSharedTailscalePolicy(t *testing.T) {
-	createTestHome(t)
-	cfg := config.ExampleServer("demoapp", "webapp")
-	stPath := config.ServerStatePath("demoapp", "webapp")
-	st := cleanupTestState()
-	st.Tailscale = state.TailscaleState{PolicyTagOwners: []string{"tag:serverpro-demoapp"}, PolicySSHRule: true, PolicySSHTags: []string{"tag:serverpro-demoapp"}}
-	st.Cloudflare = state.CloudflareState{}
-	if err := state.Save(stPath, st); err != nil {
-		t.Fatal(err)
-	}
-	siblingPath := config.ServerStatePath("demoapp", "api")
-	sibling := state.State{Namespace: "demoapp", Server: "api", Tailscale: state.TailscaleState{NodeID: "node-2", Tags: []string{"tag:serverpro-demoapp"}, PolicySSHRule: true, PolicySSHTags: []string{"tag:serverpro-demoapp"}}}
-	if err := state.Save(siblingPath, sibling); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.UpdateRegistry(config.RegistryPath(), func(reg *state.Registry) error {
-		reg.Upsert(state.RegistryEntry{Namespace: "demoapp", Server: "webapp", StatePath: stPath})
-		reg.Upsert(state.RegistryEntry{Namespace: "demoapp", Server: "api", StatePath: siblingPath})
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	tailscaleClient := &recordingCleanupTailscale{}
-
-	updated, err := deleteTrackedExternalResources(context.Background(), serverDeleteCleanup{Config: cfg, StatePath: stPath, State: st}, serverCleanupClients{Tailscale: tailscaleClient})
+func assertCleanupRetainsGlobalPolicyWithSibling(t *testing.T, siblingSSHRule bool) {
+	t.Helper()
+	cfg, stPath, st := saveCleanupPairWithSibling(t, []string{"tag:serverpro-demoapp"}, []string{"tag:serverpro-demoapp"}, siblingSSHRule)
+	updated, err := deleteTrackedExternalResources(context.Background(), serverDeleteCleanup{Config: cfg, StatePath: stPath, State: st}, serverCleanupClients{Tailscale: &recordingCleanupTailscale{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(updated.Tailscale.PolicyTagOwners) == 0 || !updated.Tailscale.PolicySSHRule || len(updated.Tailscale.PolicySSHTags) == 0 {
 		t.Fatalf("server cleanup should retain global policy evidence: %+v", updated.Tailscale)
 	}
+}
+
+func TestDeleteTrackedExternalResourcesKeepsSharedTailscalePolicy(t *testing.T) {
+	assertCleanupRetainsGlobalPolicyWithSibling(t, true)
 }
 
 func cleanupTestState() state.State {

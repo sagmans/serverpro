@@ -51,30 +51,30 @@ func TestRootHelpShowsResourceFirstSurface(t *testing.T) {
 	}
 }
 
-func TestDefaultCommandOutputIsJSONDump(t *testing.T) {
+func runRootDefaultCreateDryRun(t *testing.T) []byte {
+	t.Helper()
 	createTestHome(t)
 	var out bytes.Buffer
-	cmd := New()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"server", "create", "webapp", "-n", "demoapp", "-p", "hetzner", "--location", "fsn1", "--size", "cx23", "--image", "ubuntu-24.04", "--dry-run", "--non-interactive"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
+	executeCobraOK(t, New(), &out, "server", "create", "webapp", "-n", "demoapp", "-p", "hetzner", "--location", "fsn1", "--size", "cx23", "--image", "ubuntu-24.04", "--dry-run", "--non-interactive")
+	return out.Bytes()
+}
+
+func TestDefaultCommandOutputIsJSONDump(t *testing.T) {
+	raw := runRootDefaultCreateDryRun(t)
 	var payload struct {
 		Actions []struct {
 			Step   string `json:"step"`
 			Target string `json:"target"`
 		} `json:"actions"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-		t.Fatalf("default output is not JSON:\n%s", out.String())
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("default output is not JSON:\n%s", string(raw))
 	}
 	if len(payload.Actions) == 0 || payload.Actions[0].Step == "" {
 		t.Fatalf("default JSON output missing actions: %+v", payload)
 	}
-	if strings.Contains(out.String(), "01  ") {
-		t.Fatalf("default output used table text:\n%s", out.String())
+	if strings.Contains(string(raw), "01  ") {
+		t.Fatalf("default output used table text:\n%s", string(raw))
 	}
 }
 
@@ -192,17 +192,9 @@ func TestRemovedAliasesAreRejected(t *testing.T) {
 }
 
 func TestServerCreateDryRunParsesResourceFirstTarget(t *testing.T) {
-	createTestHome(t)
-	var out bytes.Buffer
-	cmd := New()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"server", "create", "webapp", "-n", "demoapp", "-p", "hetzner", "--location", "fsn1", "--size", "cx23", "--image", "ubuntu-24.04", "--dry-run", "--non-interactive"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "compute server") || !strings.Contains(out.String(), "size=cx23 image=ubuntu-24.04 location=fsn1") {
-		t.Fatalf("resource-first dry-run did not render the create plan:\n%s", out.String())
+	raw := string(runRootDefaultCreateDryRun(t))
+	if !strings.Contains(raw, "compute server") || !strings.Contains(raw, "size=cx23 image=ubuntu-24.04 location=fsn1") {
+		t.Fatalf("resource-first dry-run did not render the create plan:\n%s", raw)
 	}
 }
 

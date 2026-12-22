@@ -27,7 +27,8 @@ chown() { :; }
 
 	return func(dir string) string {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", script)
+		cmd := exec.Command("sh", "-s")
+		cmd.Stdin = strings.NewReader(script)
 		cmd.Env = append(os.Environ(), "TEST_SSH_DIR="+dir)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -125,7 +126,8 @@ touch "${known_hosts_path}"
 ` + githubKnownHostsScript("github.com", "[ssh.github.com]:443")
 
 	for range 2 {
-		cmd := exec.Command("sh", "-c", script)
+		cmd := exec.Command("sh", "-s")
+		cmd.Stdin = strings.NewReader(script)
 		cmd.Env = append(os.Environ(), "TEST_KNOWN_HOSTS="+knownHosts)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("known_hosts script failed: %v: %s", err, out)
@@ -186,7 +188,8 @@ fi
 }
 
 func (h accountKeyTestHarness) run(home string, deployRepo *githubSSHRepo) (string, error) {
-	cmd := exec.Command("sh", "-c", gitAccountKeyScript("fixture", deployRepo))
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(gitAccountKeyScript("fixture", deployRepo))
 	cmd.Env = append(os.Environ(),
 		"HOME="+h.decoyHome,
 		"XDG_CONFIG_HOME="+filepath.Join(h.decoyHome, "xdg"),

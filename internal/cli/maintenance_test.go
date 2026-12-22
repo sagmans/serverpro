@@ -250,15 +250,8 @@ func TestServerRebootDryRunAndConfirmation(t *testing.T) {
 	t.Run("dry-run", func(t *testing.T) {
 		var out bytes.Buffer
 		a := &app{configPath: cfgPath, statePath: stPath, dryRun: true, nonInteractive: true, stdout: &out}
-		cmd := a.serverRebootCmd()
-		cmd.SetArgs([]string{"web", "--if-required"})
-		if err := cmd.Execute(); err != nil {
-			t.Fatal(err)
-		}
 		var row serverRebootRow
-		if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
-		}
+		executeCobraJSON(t, a.serverRebootCmd(), &out, &row, "web", "--if-required")
 		if row.Status != "planned" || row.Action != "reboot" || !row.DryRun || !row.IfRequired || !row.Gated {
 			t.Fatalf("unexpected row: %+v", row)
 		}
@@ -298,15 +291,8 @@ func TestServerRebootExecutionAndFailureModes(t *testing.T) {
 				return lifecycle.RebootResult{Status: lifecycle.RebootStatusSkipped, RebootRequired: false, Rebooted: false, BeforeBootID: "boot-1"}, nil
 			},
 		}}
-		cmd := a.serverRebootCmd()
-		cmd.SetArgs([]string{"web", "--if-required"})
-		if err := cmd.Execute(); err != nil {
-			t.Fatal(err)
-		}
 		var row serverRebootRow
-		if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
-		}
+		executeCobraJSON(t, a.serverRebootCmd(), &out, &row, "web", "--if-required")
 		if row.Status != lifecycle.RebootStatusSkipped || row.Rebooted || row.BeforeBootID != "boot-1" {
 			t.Fatalf("unexpected row: %+v", row)
 		}

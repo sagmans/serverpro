@@ -62,17 +62,8 @@ func TestServerStatusUsesGenericProviderAndState(t *testing.T) {
 	createServerReadFixture(t)
 	var out bytes.Buffer
 	a := &app{stdout: &out, stderr: io.Discard, project: "demoapp", provider: "hetzner", providers: readProviderRegistry(t)}
-	cmd := a.serverStatusCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"webapp"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var row serverReadRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("status output is not JSON:\n%s", out.String())
-	}
+	executeCobraJSON(t, a.serverStatusCmd(), &out, &row, "webapp")
 	if row.Namespace != "demoapp" || row.Server != "webapp" || row.Provider != "hetzner" || row.Location != "fsn1" || row.Size != "cpx22" || row.Image != "ubuntu-24.04" || row.Power != "on" || row.PublicIPv4 != "203.0.113.11" || row.Tailscale != "demoapp-webapp" || row.SSH != "ready" || row.Ingress != "none" {
 		t.Fatalf("bad status row: %+v", row)
 	}
@@ -110,17 +101,8 @@ func TestServerSSHDryRunUsesTailscalePath(t *testing.T) {
 	createServerReadFixture(t)
 	var out bytes.Buffer
 	a := &app{stdout: &out, stderr: io.Discard, project: "demoapp", provider: "hetzner", dryRun: true, providers: readProviderRegistry(t)}
-	cmd := a.serverSSHCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"webapp"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var row sshDryRunRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("ssh output is not JSON:\n%s", out.String())
-	}
+	executeCobraJSON(t, a.serverSSHCmd(), &out, &row, "webapp")
 	if row.Target != "operator@demoapp-webapp" || len(row.Command) != 3 || row.Command[0] != "tailscale" || row.Command[1] != "ssh" || row.Command[2] != row.Target {
 		t.Fatalf("ssh did not use tailscale path: %+v", row)
 	}
@@ -170,30 +152,12 @@ func TestServerSSHPromptsAndPersistsMissingAdminUser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stPath := config.ServerStatePath("demoapp", "webapp")
-	st := state.State{Namespace: "demoapp", Server: "webapp", Compute: state.ComputeState{Provider: "hetzner"}, Tailscale: state.TailscaleState{Name: "demoapp-webapp"}}
-	if err := state.Save(stPath, st); err != nil {
-		t.Fatal(err)
-	}
-	reg := state.NewRegistry()
-	reg.Upsert(state.RegistryEntry{Namespace: "demoapp", Server: "webapp", StatePath: stPath, ConfigPath: cfgPath})
-	if err := state.SaveRegistry(config.RegistryPath(), reg); err != nil {
-		t.Fatal(err)
-	}
+	saveSSHFixtureStateAndRegistry(t, cfgPath, "")
 
 	var out bytes.Buffer
 	a := &app{stdin: strings.NewReader("ops\n"), stdout: &out, stderr: io.Discard, dryRun: true}
-	cmd := a.serverSSHCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"webapp"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var row sshDryRunRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("ssh output is not JSON:\n%s", out.String())
-	}
+	executeCobraJSON(t, a.serverSSHCmd(), &out, &row, "webapp")
 	if row.Target != "ops@demoapp-webapp" {
 		t.Fatalf("ssh target=%+v", row)
 	}
@@ -264,16 +228,10 @@ func TestPersistAdminUsernameCreatesMissingConfig(t *testing.T) {
 	}
 }
 
-func TestServerSSHDryRunUsesRegistryConfigPathForAdminUser(t *testing.T) {
-	createTestHome(t)
-	cfgPath := config.Expand("~/.config/serverpro/custom/webapp.yaml")
-	cfg := config.ExampleServer("demoapp", "webapp")
-	cfg.Admin.Username = "operator"
-	if err := config.Save(cfgPath, cfg); err != nil {
-		t.Fatal(err)
-	}
+func saveSSHFixtureStateAndRegistry(t *testing.T, cfgPath, account string) {
+	t.Helper()
 	stPath := config.ServerStatePath("demoapp", "webapp")
-	st := state.State{Namespace: "demoapp", Server: "webapp", Compute: state.ComputeState{Provider: "hetzner", Account: "prod"}, Tailscale: state.TailscaleState{Name: "demoapp-webapp"}}
+	st := state.State{Namespace: "demoapp", Server: "webapp", Compute: state.ComputeState{Provider: "hetzner", Account: account}, Tailscale: state.TailscaleState{Name: "demoapp-webapp"}}
 	if err := state.Save(stPath, st); err != nil {
 		t.Fatal(err)
 	}
@@ -282,20 +240,22 @@ func TestServerSSHDryRunUsesRegistryConfigPathForAdminUser(t *testing.T) {
 	if err := state.SaveRegistry(config.RegistryPath(), reg); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestServerSSHDryRunUsesRegistryConfigPathForAdminUser(t *testing.T) {
+	createTestHome(t)
+	cfgPath := config.Expand("~/.config/serverpro/custom/webapp.yaml")
+	cfg := config.ExampleServer("demoapp", "webapp")
+	cfg.Admin.Username = "operator"
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	saveSSHFixtureStateAndRegistry(t, cfgPath, "prod")
 
 	var out bytes.Buffer
 	a := &app{stdout: &out, stderr: io.Discard, dryRun: true}
-	cmd := a.serverSSHCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"webapp"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	var row sshDryRunRow
-	if err := json.Unmarshal(out.Bytes(), &row); err != nil {
-		t.Fatalf("ssh output is not JSON:\n%s", out.String())
-	}
+	executeCobraJSON(t, a.serverSSHCmd(), &out, &row, "webapp")
 	if row.Target != "operator@demoapp-webapp" {
 		t.Fatalf("ssh ignored registry config path: %+v", row)
 	}
