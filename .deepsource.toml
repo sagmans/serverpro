@@ -4,15 +4,15 @@ version = 1
 name = "go"
 enabled = true
 
-  [analyzers.meta]
-  import_root = "github.com/sagmans/serverpro"
+[analyzers.meta]
+import_root = "github.com/sagmans/serverpro"
 
 [[analyzers]]
 name = "shell"
 enabled = true
 
-  [analyzers.meta]
-  dialect = "bash"
+[analyzers.meta]
+dialect = "bash"
 
 [[analyzers]]
 name = "secrets"

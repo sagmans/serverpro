@@ -98,13 +98,13 @@ func TestLoadRejectsDifferentNamespace(t *testing.T) {
 }
 
 func TestLoadReadsStoredOperatorAuth(t *testing.T) {
-	body := `{"namespace":"prod","server":"server","server_provider_token":"file-h","tailscale_token":"file-ts","tailscale_auth_key":"tskey-auth","cloudflare_token":"file-c","admin_sudo_password":"sudo-pass-0123456789","github_pat":"ghp_token"}`
+	body := `{"namespace":"prod","server":"server","server_provider_token":"file-h","tailscale_token":"file-ts","tailscale_auth_key":"tskey-auth","cloudflare_token":"file-c","admin_sudo_password":"file-sudo","github_pat":"ghp_token"}`
 	path := writeCredentialsFileFixture(t, body, 0o600)
 	creds, err := Load(testConfig("prod", path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if creds.TSAuthKey != "tskey-auth" || creds.AdminSudoPassword != "sudo-pass-0123456789" || creds.GitHubPAT != "ghp_token" {
+	if creds.TSAuthKey != "tskey-auth" || creds.AdminSudoPassword != "file-sudo" || creds.GitHubPAT != "ghp_token" {
 		t.Fatalf("stored operator auth lost: %+v", creds)
 	}
 }

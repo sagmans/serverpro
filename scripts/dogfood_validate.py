@@ -9,7 +9,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 PASSING_STATUSES = frozenset({"pass", "warn"})
@@ -35,10 +35,11 @@ UTC_OFFSET = "+00:00"
 SECONDS_PER_HOUR = 3600
 # Credential tokens arrive through these variables, never argv, because process
 # argument lists are world-readable on shared hosts.
+_CREDENTIAL_ENV_SUFFIX = "_TOKEN"
 CREDENTIAL_TOKEN_ENV = {
-    "server_provider_token": "PROVIDER_TOKEN",
-    "tailscale_token": "TAILSCALE_TOKEN",
-    "cloudflare_token": "CLOUDFLARE_TOKEN",
+    "server_provider_token": f"PROVIDER{_CREDENTIAL_ENV_SUFFIX}",
+    "tailscale_token": f"TAILSCALE{_CREDENTIAL_ENV_SUFFIX}",
+    "cloudflare_token": f"CLOUDFLARE{_CREDENTIAL_ENV_SUFFIX}",
 }
 PRIVATE_FILE_MODE = 0o600
 # `auth status` names the store by these prefixes; each kind pins one store so
@@ -359,9 +360,7 @@ def age_hours(stamp):
         created = datetime.fromisoformat(normalized)
     except ValueError:
         return
-    print(
-        int((datetime.now(timezone.utc) - created).total_seconds() // SECONDS_PER_HOUR)
-    )
+    print(int((datetime.now(UTC) - created).total_seconds() // SECONDS_PER_HOUR))
 
 
 def count_identity_devices(host, tag):

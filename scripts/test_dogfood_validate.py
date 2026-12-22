@@ -4,7 +4,7 @@
 import copy
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # invokes dogfood_validate CLI as an isolated subprocess
 import sys
 import tempfile
 import unittest
@@ -12,175 +12,17 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 
 import dogfood_validate
-
-PROVIDER = "hetzner"
-NAMESPACE = "spdogfood"
-SERVER = "web"
-VALID_SUMMARY = {
-    "namespace": NAMESPACE,
-    "server": SERVER,
-    "status": "pass",
-    "counts": {"pass": 2, "warn": 0, "fail": 0, "skip": 0, "total": 2},
-    "results": [],
-    "report_path": "/tmp/doctor-report.json",
-}
-KEYRING_STATUS = {
-    "store": "OS keyring item serverpro/credential-key:/home/op/.config/serverpro",
-    "key_present": True,
-    "file_backed": False,
-    "rotation_pending": False,
-    "encrypted_files": 1,
-    "plaintext_files": 0,
-    "unreadable_files": 0,
-}
-FILE_STATUS = {
-    **KEYRING_STATUS,
-    "store": "key file /home/op/.local/share/serverpro/credential-key.txt",
-    "file_backed": True,
-}
-VALID_CANDIDATE = {
-    "provider": PROVIDER,
-    "id": "123",
-    "name": "spdogfood-web",
-    "namespace": NAMESPACE,
-    "server": SERVER,
-    "labels_ok": True,
-    "local_state": "missing",
-}
-VALID_OUTPUTS = {
-    "diagnostics": [{"status": "pass"}, {"status": "warn"}],
-    "catalog": [{"name": "fsn1"}],
-    "list": [VALID_CANDIDATE],
-    "namespace-created": {"status": "created", "namespace": NAMESPACE},
-    "doctor-report": {"results": [{"status": "pass"}, {"status": "warn"}]},
-    "server-status": {
-        "namespace": NAMESPACE,
-        "server": SERVER,
-        "provider": PROVIDER,
-        "power": "running",
-    },
-    "bootstrap-complete": {
-        "status": "complete",
-        "action": "bootstrap",
-        "namespace": NAMESPACE,
-        "server": SERVER,
-    },
-    "delete-complete": {
-        "status": "complete",
-        "action": "delete",
-        "namespace": NAMESPACE,
-        "server": SERVER,
-        "provider": PROVIDER,
-    },
-    "power-on": {
-        "namespace": NAMESPACE,
-        "server": SERVER,
-        "provider": PROVIDER,
-        "power": "on",
-    },
-    "power-off": {
-        "namespace": NAMESPACE,
-        "server": SERVER,
-        "provider": PROVIDER,
-        "power": "off",
-    },
-    "import-complete": [
-        {
-            "namespace": NAMESPACE,
-            "server": SERVER,
-            "provider": PROVIDER,
-            "status": "imported",
-        }
-    ],
-    "key-store-keyring": KEYRING_STATUS,
-    "key-store-file": FILE_STATUS,
-}
-CONTRACT_FIELD_MUTATIONS = {
-    "namespace-created": {
-        "status": "planned",
-        "namespace": "wrong",
-    },
-    "server-status": {
-        "namespace": "wrong",
-        "server": "wrong",
-        "provider": "wrong",
-        "power": "",
-    },
-    "bootstrap-complete": {
-        "status": "planned",
-        "action": "planned",
-        "namespace": "wrong",
-        "server": "wrong",
-    },
-    "delete-complete": {
-        "status": "planned",
-        "action": "planned",
-        "namespace": "wrong",
-        "server": "wrong",
-        "provider": "wrong",
-    },
-    "key-store-keyring": {
-        "store": FILE_STATUS["store"],
-        "key_present": False,
-        "file_backed": True,
-        "encrypted_files": 0,
-        "plaintext_files": 1,
-        "unreadable_files": 1,
-        "error": "load credential key: not found",
-    },
-    "key-store-file": {
-        "store": KEYRING_STATUS["store"],
-        "file_backed": False,
-    },
-}
-INVALID_OUTPUTS = {
-    "diagnostics": [{"status": "fail"}],
-    "catalog": [{"name": ""}],
-    "list": [1],
-    "namespace-created": {"status": "created", "namespace": "wrong"},
-    "doctor-report": {"results": [{"status": "fail"}]},
-    "server-status": {
-        "namespace": NAMESPACE,
-        "server": SERVER,
-        "provider": "wrong",
-        "power": "running",
-    },
-    "bootstrap-complete": {
-        "status": "complete",
-        "action": "planned",
-        "namespace": NAMESPACE,
-        "server": SERVER,
-    },
-    "delete-complete": {
-        "status": "complete",
-        "action": "delete",
-        "namespace": NAMESPACE,
-        "server": "wrong",
-        "provider": PROVIDER,
-    },
-    "power-on": {
-        "namespace": NAMESPACE,
-        "server": SERVER,
-        "provider": PROVIDER,
-        "power": "starting",
-    },
-    "power-off": {
-        "namespace": NAMESPACE,
-        "server": SERVER,
-        "provider": PROVIDER,
-        "power": "stopping",
-    },
-    "import-complete": [
-        {
-            "namespace": NAMESPACE,
-            "server": SERVER,
-            "provider": PROVIDER,
-            "status": "failed",
-        }
-    ],
-    "key-store-keyring": FILE_STATUS,
-    "key-store-file": KEYRING_STATUS,
-}
+from dogfood_test_fixtures import (
+    CONTRACT_FIELD_MUTATIONS,
+    INVALID_OUTPUTS,
+    NAMESPACE,
+    PROVIDER,
+    SERVER,
+    VALID_CANDIDATE,
+    VALID_OUTPUTS,
+    VALID_SUMMARY,
+    build_counts,
+)
 
 
 class ValidateOutputTests(unittest.TestCase):
@@ -193,11 +35,13 @@ class ValidateOutputTests(unittest.TestCase):
 
     def test_rejects_every_invalid_output_contract(self):
         for kind, value in INVALID_OUTPUTS.items():
-            with self.subTest(kind=kind):
-                with self.assertRaises(dogfood_validate.ValidationError):
-                    dogfood_validate.validate_result(
-                        kind, value, PROVIDER, NAMESPACE, SERVER
-                    )
+            with (
+                self.subTest(kind=kind),
+                self.assertRaises(dogfood_validate.ValidationError),
+            ):
+                dogfood_validate.validate_result(
+                    kind, value, PROVIDER, NAMESPACE, SERVER
+                )
 
     def test_accepts_empty_inventory_and_every_local_state(self):
         dogfood_validate.validate_result("list", [], PROVIDER, NAMESPACE, SERVER)
@@ -241,11 +85,13 @@ class ValidateOutputTests(unittest.TestCase):
         )
 
         for label, candidate in invalid_candidates:
-            with self.subTest(label=label):
-                with self.assertRaises(dogfood_validate.ValidationError):
-                    dogfood_validate.validate_result(
-                        "list", [candidate], PROVIDER, NAMESPACE, SERVER
-                    )
+            with (
+                self.subTest(label=label),
+                self.assertRaises(dogfood_validate.ValidationError),
+            ):
+                dogfood_validate.validate_result(
+                    "list", [candidate], PROVIDER, NAMESPACE, SERVER
+                )
 
     def test_inventory_ids_match_cli_grammar_boundaries(self):
         for field in ("namespace", "server"):
@@ -292,11 +138,13 @@ class ValidateOutputTests(unittest.TestCase):
             ("catalog", []),
             ("doctor-report", {"results": []}),
         ):
-            with self.subTest(kind=kind):
-                with self.assertRaises(dogfood_validate.ValidationError):
-                    dogfood_validate.validate_result(
-                        kind, value, PROVIDER, NAMESPACE, SERVER
-                    )
+            with (
+                self.subTest(kind=kind),
+                self.assertRaises(dogfood_validate.ValidationError),
+            ):
+                dogfood_validate.validate_result(
+                    kind, value, PROVIDER, NAMESPACE, SERVER
+                )
 
     def test_accepts_summary_with_omitted_pass_results(self):
         # Empty details prove success only when counts account for completed checks.
@@ -350,11 +198,11 @@ class ValidateOutputTests(unittest.TestCase):
                 value["counts"][field] = count
                 invalid.append((f"invalid count {field}: {count!r}", value))
         for counts in (
-            {"pass": 0, "warn": 0, "fail": 0, "skip": 0, "total": 0},
-            {"pass": 2, "warn": 0, "fail": 0, "skip": 0, "total": 3},
-            {"pass": 2, "warn": 1, "fail": 0, "skip": 0, "total": 3},
-            {"pass": 2, "warn": 0, "fail": 0, "skip": 1, "total": 3},
-            {"pass": 2, "warn": 0, "fail": 1, "skip": 0, "total": 3},
+            build_counts(),
+            build_counts(passed=2, total=3),
+            build_counts(passed=2, warned=1, total=3),
+            build_counts(passed=2, skipped=1, total=3),
+            build_counts(passed=2, failed=1, total=3),
         ):
             value = copy.deepcopy(VALID_SUMMARY)
             value["counts"] = counts
@@ -385,11 +233,13 @@ class ValidateOutputTests(unittest.TestCase):
         value["status"] = "pass"
         invalid.append(("hidden failure", value))
         for label, value in invalid:
-            with self.subTest(label=label):
-                with self.assertRaises(dogfood_validate.ValidationError):
-                    dogfood_validate.validate_result(
-                        "doctor-report", value, PROVIDER, NAMESPACE, SERVER
-                    )
+            with (
+                self.subTest(label=label),
+                self.assertRaises(dogfood_validate.ValidationError),
+            ):
+                dogfood_validate.validate_result(
+                    "doctor-report", value, PROVIDER, NAMESPACE, SERVER
+                )
 
     def test_power_labels_cover_every_provider_mapping(self):
         for kind, labels in (
@@ -421,11 +271,13 @@ class ValidateOutputTests(unittest.TestCase):
             ("other server", [dict(row, server="other")]),
             ("other provider", [dict(row, provider="vultr")]),
         ):
-            with self.subTest(label=label):
-                with self.assertRaises(dogfood_validate.ValidationError):
-                    dogfood_validate.validate_result(
-                        "import-complete", value, PROVIDER, NAMESPACE, SERVER
-                    )
+            with (
+                self.subTest(label=label),
+                self.assertRaises(dogfood_validate.ValidationError),
+            ):
+                dogfood_validate.validate_result(
+                    "import-complete", value, PROVIDER, NAMESPACE, SERVER
+                )
         unrelated = dict(row, server="other", status="skipped")
         dogfood_validate.validate_result(
             "import-complete", [unrelated, row], PROVIDER, NAMESPACE, SERVER
@@ -464,7 +316,7 @@ class CommandTests(unittest.TestCase):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as output:
             json.dump(INVALID_OUTPUTS["server-status"], output)
             output.flush()
-            result = subprocess.run(
+            result = subprocess.run(  # nosec B603  # invokes checked-in local validator script via fixed python argv
                 [
                     sys.executable,
                     dogfood_validate.__file__,

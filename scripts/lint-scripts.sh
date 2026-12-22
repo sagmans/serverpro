@@ -212,6 +212,8 @@ pin_specs=()
 sc_pin=""
 shfmt_pin=""
 ruff_pin=""
+pyright_pin=""
+bandit_pin=""
 
 if [ "${#shellcheck_files[@]}" -gt 0 ]; then
 	sc_pin="$(parse_mise_pin "$mise_config" shellcheck)"
@@ -220,7 +222,9 @@ if [ "${#shellcheck_files[@]}" -gt 0 ]; then
 fi
 if [ "${#python_files[@]}" -gt 0 ]; then
 	ruff_pin="$(parse_mise_pin "$mise_config" ruff)"
-	pin_specs+=("ruff@$ruff_pin")
+	pyright_pin="$(parse_mise_pin "$mise_config" npm:pyright)"
+	bandit_pin="$(parse_mise_pin "$mise_config" pipx:bandit)"
+	pin_specs+=("ruff@$ruff_pin" "npm:pyright@$pyright_pin" "pipx:bandit@$bandit_pin")
 fi
 
 if [ "${#pin_specs[@]}" -gt 0 ]; then
@@ -239,7 +243,18 @@ fi
 
 if [ "${#python_files[@]}" -gt 0 ]; then
 	require_pinned_tool ruff "$ruff_pin" '--version' '1s/^ruff //p'
+	require_pinned_tool pyright "$pyright_pin" '--version' 's/^pyright //p'
+	require_pinned_tool bandit "$bandit_pin" '--version' '1s/^bandit //p'
 
 	ruff format --isolated --no-cache --target-version "$RUFF_TARGET_VERSION" --check --diff -- "${python_files[@]}"
 	ruff check --isolated --no-cache --target-version "$RUFF_TARGET_VERSION" --select "$RUFF_SELECT" --ignore "$RUFF_IGNORE" -- "${python_files[@]}"
+	safe_python_files=()
+	for py_file in "${python_files[@]}"; do
+		case "$py_file" in
+		-*) safe_python_files+=("./$py_file") ;;
+		*) safe_python_files+=("$py_file") ;;
+		esac
+	done
+	pyright "${safe_python_files[@]}"
+	bandit --severity-level all --confidence-level all -- "${safe_python_files[@]}"
 fi

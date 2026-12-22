@@ -14,17 +14,18 @@ concurrency:
 
 jobs:
   check:
+    name: Check and Test
     runs-on: ubuntu-24.04
     env:
       UV_PYTHON: "3.14.10"
     steps:
       - name: Check out tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
         with:
           go-version: "1.27.5"
           # A shared Actions cache can hold entries from other refs. Release
@@ -34,7 +35,7 @@ jobs:
 
       # Controller and script checks require the same pinned tools from mise.toml.
       - name: Set up mise tools
-        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d  # v5.2.4
         timeout-minutes: 5
         with:
           version: "2026.10.23"
@@ -44,15 +45,16 @@ jobs:
         run: make check
 
   full-chain-e2e:
+    name: Hermetic Full-Chain E2E
     runs-on: ubuntu-24.04
     steps:
       - name: Check out tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
         with:
           go-version: "1.27.5"
           # A shared Actions cache can hold entries from other refs. Release
@@ -67,7 +69,7 @@ jobs:
 
       - name: Upload failure artifacts
         if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: full-chain-e2e-failure
           path: .artifacts/full-chain-e2e
@@ -75,10 +77,11 @@ jobs:
           retention-days: 3
 
   validate:
+    name: Validate Release Tag
     runs-on: ubuntu-24.04
     steps:
       - name: Check out tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
@@ -102,6 +105,7 @@ jobs:
           fi
 
   build:
+    name: Build Binary (${{ matrix.target }})
     needs: [check, full-chain-e2e, validate]
     strategy:
       fail-fast: false
@@ -126,12 +130,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
         with:
           go-version: "1.27.5"
           # A shared Actions cache can hold entries from other refs. The build
@@ -165,7 +169,7 @@ jobs:
           ./serverpro --help >/dev/null
 
       - name: Upload native binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: binary-${{ matrix.target }}
           path: out/serverpro
@@ -174,13 +178,14 @@ jobs:
           retention-days: 1
 
   package:
+    name: Package and Attest (${{ matrix.target }})
     needs: build
     runs-on: ubuntu-24.04
     permissions:
-      actions: read
-      attestations: write
-      contents: read
-      id-token: write
+      actions: read  # Download built native binary artifacts from the build job.
+      attestations: write  # Sign and publish SLSA provenance and SPDX SBOM attestations.
+      contents: read  # Check out the tagged commit needed for deterministic archive metadata.
+      id-token: write  # Mint the OIDC identity token used by GitHub artifact attestations.
     strategy:
       fail-fast: false
       matrix:
@@ -191,22 +196,24 @@ jobs:
           - target: darwin-arm64
     steps:
       - name: Check out tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download native binary
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: binary-${{ matrix.target }}
           path: binary
 
       - name: Build deterministic archive
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           set -eu
           export LC_ALL=C TZ=UTC
           epoch=$(git show -s --format=%ct "${GITHUB_SHA}")
-          name="serverpro-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="serverpro-${GITHUB_REF_NAME}-${TARGET}"
           mkdir -p dist
           install -d -m 0755 "dist/${name}"
           install -m 0755 binary/serverpro "dist/${name}/serverpro"
@@ -224,7 +231,7 @@ jobs:
           rm -rf "dist/${name}"
 
       - name: Generate target SPDX SBOM
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
         with:
           file: binary/serverpro
           format: spdx-json
@@ -235,18 +242,19 @@ jobs:
 
       - name: Attest target build provenance
         id: provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/serverpro-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
 
       - name: Attach target provenance bundle
         env:
           BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
-        run: install -m 0644 "${BUNDLE_PATH}" "dist/serverpro-${GITHUB_REF_NAME}-${{ matrix.target }}.provenance.sigstore.json"
+          TARGET: ${{ matrix.target }}
+        run: install -m 0644 "${BUNDLE_PATH}" "dist/serverpro-${GITHUB_REF_NAME}-${TARGET}.provenance.sigstore.json"
 
       - name: Attest target SBOM
         id: sbom-attestation
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
           subject-path: dist/serverpro-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
           sbom-path: dist/serverpro-${{ github.ref_name }}-${{ matrix.target }}.spdx.json
@@ -254,10 +262,11 @@ jobs:
       - name: Attach target SBOM bundle
         env:
           BUNDLE_PATH: ${{ steps.sbom-attestation.outputs.bundle-path }}
-        run: install -m 0644 "${BUNDLE_PATH}" "dist/serverpro-${GITHUB_REF_NAME}-${{ matrix.target }}.sbom.sigstore.json"
+          TARGET: ${{ matrix.target }}
+        run: install -m 0644 "${BUNDLE_PATH}" "dist/serverpro-${GITHUB_REF_NAME}-${TARGET}.sbom.sigstore.json"
 
       - name: Upload target release assets
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: release-${{ matrix.target }}
           path: dist/*
@@ -266,19 +275,20 @@ jobs:
           retention-days: 1
 
   release:
+    name: Create Release
     needs: [check, full-chain-e2e, validate, package]
     runs-on: ubuntu-24.04
     permissions:
-      actions: read
-      contents: write
+      actions: read  # Download target release assets uploaded by the package jobs.
+      contents: write  # Create the immutable GitHub release and publish its checksums and bundles.
     steps:
       - name: Check out tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download target release assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: release-*
           path: dist
