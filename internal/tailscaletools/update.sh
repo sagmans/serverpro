@@ -143,8 +143,28 @@ seconds_env() {
 # cover it, so the refresh would otherwise fail at once. Only that lock error
 # is retried within the shared budget; apt's stdout streams, its stderr is
 # replayed after each attempt, and any other failure keeps apt's status.
+# apt_update_handle_failure replays stderr and returns 0 to retry on a lists lock,
+# or 1 (after setting apt_update_rc) for any permanent failure or budget exhaustion.
+apt_update_handle_failure() {
+	local status=$1 errors=$2 waited=$3 budget=$4 lock_error=$5
+	printf '%s\n' "${errors}" >&2
+	if [[ ${errors} != *"${lock_error}"* ]]; then
+		apt_update_rc=${status}
+		return 1
+	fi
+	if [[ ${waited} -ge ${budget} ]]; then
+		printf 'apt package lists stayed locked for %s seconds; another apt run still holds them\n' "${waited}" >&2
+		apt_update_rc=${status}
+		return 1
+	fi
+	if [[ ${waited} -eq 0 ]]; then
+		printf 'waiting up to %s seconds for the apt package lists lock\n' "${budget}" >&2
+	fi
+	return 0
+}
+
 apt_update() {
-	local budget retry lock_error waited=0 status errors
+	local budget retry lock_error waited=0 status errors apt_update_rc=0
 	budget=$(seconds_env SERVERPRO_TAILSCALE_APT_LOCK_TIMEOUT)
 	retry=$(seconds_env SERVERPRO_TAILSCALE_APT_LISTS_LOCK_RETRY_SECONDS)
 	lock_error=$(required_env SERVERPRO_TAILSCALE_APT_LISTS_LOCK_ERROR)
@@ -153,24 +173,10 @@ apt_update() {
 		# stderr is captured for the lock match while stdout streams through fd 3.
 		{ errors=$(DEBIAN_FRONTEND=noninteractive apt-get update 2>&1 1>&3 3>&-); } 3>&1 || status=$?
 		if [[ ${status} -eq 0 ]]; then
-			if [[ -n ${errors} ]]; then
-				printf '%s\n' "${errors}" >&2
-			fi
+			[[ -z ${errors} ]] || printf '%s\n' "${errors}" >&2
 			return 0
 		fi
-		if [[ ${errors} != *"${lock_error}"* ]]; then
-			printf '%s\n' "${errors}" >&2
-			return "${status}"
-		fi
-		if [[ ${waited} -ge ${budget} ]]; then
-			printf '%s\n' "${errors}" >&2
-			printf 'apt package lists stayed locked for %s seconds; another apt run still holds them\n' "${waited}" >&2
-			return "${status}"
-		fi
-		if [[ ${waited} -eq 0 ]]; then
-			printf '%s\n' "${errors}" >&2
-			printf 'waiting up to %s seconds for the apt package lists lock\n' "${budget}" >&2
-		fi
+		apt_update_handle_failure "${status}" "${errors}" "${waited}" "${budget}" "${lock_error}" || return "${apt_update_rc}"
 		sleep "${retry}"
 		waited=$((waited + retry))
 	done

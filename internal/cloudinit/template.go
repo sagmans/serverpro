@@ -28,27 +28,40 @@ const (
 	tailscaleARM64SHA256 = tailscaletools.ARM64SHA256
 )
 
+// hostPlatformGuardScript validates the OS release and kernel architecture at the requested YAML block indent.
+func hostPlatformGuardScript(indent string) string {
+	lines := []string{
+		"EXPECTED_HOST_OS=" + hostplatform.ManagedHostOS,
+		"EXPECTED_HOST_VERSION=" + hostplatform.ManagedHostVersion,
+		"EXPECTED_HOST_CODENAME=" + hostplatform.ManagedHostCodename,
+		"EXPECTED_HOST_ARCHITECTURES='" + strings.Join(hostplatform.ManagedHostKernelArchitectures(), " ") + "'",
+		". /etc/os-release",
+		`if [ "${ID:-}" != "${EXPECTED_HOST_OS}" ] || [ "${VERSION_ID:-}" != "${EXPECTED_HOST_VERSION}" ] || [ "${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}" != "${EXPECTED_HOST_CODENAME}" ]; then`,
+		`  printf 'unsupported managed host: %s %s (%s)\n' "${ID:-unknown}" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-${UBUNTU_CODENAME:-unknown}}" >&2`,
+		"  exit 1",
+		"fi",
+		`case " ${EXPECTED_HOST_ARCHITECTURES} " in`,
+		`  *" $(uname -m) "*) ;;`,
+		"  *)",
+		`    printf 'unsupported managed-host architecture: %s\n' "$(uname -m)" >&2`,
+		"    exit 1",
+		"    ;;",
+		"esac",
+	}
+	var out strings.Builder
+	for _, line := range lines {
+		out.WriteString(indent)
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
 var cloudInitTemplate = `#cloud-config
 bootcmd:
   - |
     set -eu
-    EXPECTED_HOST_OS=` + hostplatform.ManagedHostOS + `
-    EXPECTED_HOST_VERSION=` + hostplatform.ManagedHostVersion + `
-    EXPECTED_HOST_CODENAME=` + hostplatform.ManagedHostCodename + `
-    EXPECTED_HOST_ARCHITECTURES='` + strings.Join(hostplatform.ManagedHostKernelArchitectures(), " ") + `'
-    . /etc/os-release
-    if [ "${ID:-}" != "${EXPECTED_HOST_OS}" ] || [ "${VERSION_ID:-}" != "${EXPECTED_HOST_VERSION}" ] || [ "${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}" != "${EXPECTED_HOST_CODENAME}" ]; then
-      printf 'unsupported managed host: %s %s (%s)\n' "${ID:-unknown}" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-${UBUNTU_CODENAME:-unknown}}" >&2
-      exit 1
-    fi
-    case " ${EXPECTED_HOST_ARCHITECTURES} " in
-      *" $(uname -m) "*) ;;
-      *)
-        printf 'unsupported managed-host architecture: %s\n' "$(uname -m)" >&2
-        exit 1
-        ;;
-    esac
-users:
+` + hostPlatformGuardScript(runCmdIndent) + `users:
   - default
   - name: {{ .Config.Admin.Username }}
     groups: sudo
@@ -114,24 +127,7 @@ runcmd:
     trap 'exit 1' HUP INT TERM
     rm -f /root/.serverpro-tailscale-authkey /var/lib/cloud/instances/*/user-data.txt /var/lib/cloud/instances/*/user-data.txt.i
 
-    EXPECTED_HOST_OS=` + hostplatform.ManagedHostOS + `
-    EXPECTED_HOST_VERSION=` + hostplatform.ManagedHostVersion + `
-    EXPECTED_HOST_CODENAME=` + hostplatform.ManagedHostCodename + `
-    EXPECTED_HOST_ARCHITECTURES='` + strings.Join(hostplatform.ManagedHostKernelArchitectures(), " ") + `'
-    . /etc/os-release
-    if [ "${ID:-}" != "${EXPECTED_HOST_OS}" ] || [ "${VERSION_ID:-}" != "${EXPECTED_HOST_VERSION}" ] || [ "${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}" != "${EXPECTED_HOST_CODENAME}" ]; then
-      printf 'unsupported managed host: %s %s (%s)\n' "${ID:-unknown}" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-${UBUNTU_CODENAME:-unknown}}" >&2
-      exit 1
-    fi
-    case " ${EXPECTED_HOST_ARCHITECTURES} " in
-      *" $(uname -m) "*) ;;
-      *)
-        printf 'unsupported managed-host architecture: %s\n' "$(uname -m)" >&2
-        exit 1
-        ;;
-    esac
-
-    PACKAGE_BASELINES='` + indentRunCmd(hostplatform.PackageBaselineManifest(hostplatform.BasePackageBaselines())) + `'
+` + hostPlatformGuardScript(runCmdIndent) + `    PACKAGE_BASELINES='` + indentRunCmd(hostplatform.PackageBaselineManifest(hostplatform.BasePackageBaselines())) + `'
 
     installed_package_version() {
       package_record=$(dpkg-query -W -f='${db:Status-Status}|${Version}' "$1" 2>/dev/null) || return 1

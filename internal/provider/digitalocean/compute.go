@@ -5,6 +5,7 @@ import (
 
 	"github.com/sagmans/serverpro/internal/compute"
 	"github.com/sagmans/serverpro/internal/ownership"
+	"github.com/sagmans/serverpro/internal/provider/providerutil"
 )
 
 // metadataUserDataPath is DigitalOcean's documented user-data path.
@@ -16,6 +17,7 @@ const sshConsoleAgentUnit = "droplet-agent"
 type ClientFactory func(token string) Client
 
 type ComputeProvider struct {
+	providerutil.CatalogDoctor[Client, []Region, Catalog]
 	newClient ClientFactory
 }
 
@@ -23,47 +25,16 @@ func NewComputeProvider(factory ClientFactory) ComputeProvider {
 	if factory == nil {
 		factory = New
 	}
-	return ComputeProvider{newClient: factory}
+	return ComputeProvider{CatalogDoctor: providerutil.NewCatalogDoctor(compute.ProviderName("digitalocean"), metadataUserDataPath, factory, (Client).Regions, (Client).Catalog, mapCatalog), newClient: factory}
 }
-
-func (p ComputeProvider) Name() compute.ProviderName { return compute.ProviderName("digitalocean") }
-
-// MetadataUserDataPath lets doctor check what this provider's metadata
-// service still serves to every local process on the server.
-func (p ComputeProvider) MetadataUserDataPath() string { return metadataUserDataPath }
 
 // SSHConsoleAgents declares the agent behind the Droplet Console, which logs
 // in through sshd; the Recovery Console does not need it.
 func (p ComputeProvider) SSHConsoleAgents() []string { return []string{sshConsoleAgentUnit} }
 
-func (p ComputeProvider) Capabilities(context.Context) compute.Capabilities {
-	return compute.Capabilities{CreateServer: true, DeleteServer: true, PowerServer: true, Catalog: true, ListServers: true}
-}
-
-func (p ComputeProvider) Doctor(ctx context.Context, account compute.Account) compute.Diagnostics {
-	if account.Token == "" {
-		return compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
-	}
-	if _, err := p.newClient(account.Token).Regions(ctx); err != nil {
-		return failure(account.Token, "provider credential validation failed", err)
-	}
-	return compute.Diagnostics{{Status: compute.Pass, Message: "provider credential valid"}}
-}
-
-func (p ComputeProvider) Catalog(ctx context.Context, query compute.CatalogQuery) (compute.Catalog, compute.Diagnostics) {
-	if query.Account.Token == "" {
-		return compute.Catalog{}, compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
-	}
-	catalog, err := p.newClient(query.Account.Token).Catalog(ctx)
-	if err != nil {
-		return compute.Catalog{}, failure(query.Account.Token, "provider catalog failed", err)
-	}
-	return mapCatalog(catalog, query.Location), compute.Diagnostics{{Status: compute.Pass, Message: "provider catalog loaded"}}
-}
-
 func (p ComputeProvider) List(ctx context.Context, query compute.ListServersQuery) ([]compute.ServerRecord, compute.Diagnostics) {
 	if query.Account.Token == "" {
-		return nil, compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
+		return nil, providerutil.MissingCredentialDiagnostics()
 	}
 	client := p.newClient(query.Account.Token)
 	droplets, err := client.ListDroplets(ctx)

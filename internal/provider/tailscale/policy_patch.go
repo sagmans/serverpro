@@ -173,6 +173,23 @@ func (d *patchDiffer) object(path string, before, after map[string]any) error {
 	return nil
 }
 
+func collectArrayDiffRun(before, after []any, lcs [][]int, i, j int) ([]any, []any, int, int) {
+	var removed, added []any
+	for i < len(before) || j < len(after) {
+		if i < len(before) && j < len(after) && reflect.DeepEqual(before[i], after[j]) {
+			break
+		}
+		if j < len(after) && (i == len(before) || lcs[i][j+1] >= lcs[i+1][j]) {
+			added = append(added, after[j])
+			j++
+			continue
+		}
+		removed = append(removed, before[i])
+		i++
+	}
+	return removed, added, i, j
+}
+
 // array aligns elements by their longest common subsequence. Unchanged
 // elements keep their comments; a changed element of the same shape is
 // diffed in place, so a trimmed dst list keeps the comments of its rule.
@@ -188,18 +205,7 @@ func (d *patchDiffer) array(path string, before, after []any) error {
 			continue
 		}
 		var removed, added []any
-		for i < len(before) || j < len(after) {
-			if i < len(before) && j < len(after) && reflect.DeepEqual(before[i], after[j]) {
-				break
-			}
-			if j < len(after) && (i == len(before) || lcs[i][j+1] >= lcs[i+1][j]) {
-				added = append(added, after[j])
-				j++
-				continue
-			}
-			removed = append(removed, before[i])
-			i++
-		}
+		removed, added, i, j = collectArrayDiffRun(before, after, lcs, i, j)
 		next, err := d.arrayRun(path, index, removed, added)
 		if err != nil {
 			return err

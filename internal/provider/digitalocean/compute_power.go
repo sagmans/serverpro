@@ -5,18 +5,13 @@ import (
 	"fmt"
 
 	"github.com/sagmans/serverpro/internal/compute"
+	"github.com/sagmans/serverpro/internal/provider/providerutil"
 )
 
 func (p ComputeProvider) Power(ctx context.Context, request compute.PowerRequest) (compute.ServerStatus, compute.Diagnostics) {
-	if request.Account.Token == "" {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
-	}
-	id, err := dropletID(request.Record)
-	if err != nil {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
-	}
-	if err := validateMutationRequest(request.Record, p.Name()); err != nil {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
+	id, diag := providerutil.PrepareRecordAction(request.Account.Token, request.Record, p.Name(), validateMutationRequest, dropletID)
+	if diag != nil {
+		return compute.ServerStatus{}, diag
 	}
 	client := p.newClient(request.Account.Token)
 	current, err := client.GetDroplet(ctx, id)

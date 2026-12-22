@@ -133,45 +133,61 @@ func parseBatchOutput(text string, count int) ([]BatchResult, error) {
 	results := make([]BatchResult, count)
 	totalOutputBytes := 0
 	for expectedIndex, line := range lines {
-		fields := strings.Split(line, "\t")
-		if len(fields) != 5 || fields[0] != batchFramePrefix {
-			return nil, fmt.Errorf("remote batch frame %d is malformed", expectedIndex)
-		}
-		index, err := strconv.Atoi(fields[1])
-		if err != nil || index != expectedIndex {
-			return nil, fmt.Errorf("remote batch frame %d has invalid index", expectedIndex)
-		}
-		status, err := strconv.Atoi(fields[2])
-		if err != nil || status < 0 || status > maxExitStatus {
-			return nil, fmt.Errorf("remote batch frame %d has invalid status", expectedIndex)
-		}
-		overflow, err := strconv.Atoi(fields[3])
-		if err != nil || (overflow != batchOutputWithinLimit && overflow != batchCommandOutputExceeded) {
-			return nil, fmt.Errorf("remote batch frame %d has invalid overflow status", expectedIndex)
-		}
-		if overflow == batchCommandOutputExceeded {
-			if fields[4] != "" {
-				return nil, fmt.Errorf("remote batch frame %d is malformed", expectedIndex)
-			}
-			results[index].Err = &BatchCommandOutputLimitError{Index: index, Limit: maxBatchCommandOutputBytes}
-			continue
-		}
-		output, err := decodeBatchCommandOutput(fields[4], index)
+		res, outBytes, err := parseBatchFrame(line, expectedIndex, totalOutputBytes)
 		if err != nil {
 			return nil, err
 		}
-		if len(output) > maxBatchOutputBytes-totalOutputBytes {
-			return nil, &BatchOutputLimitError{Limit: maxBatchOutputBytes}
-		}
-		totalOutputBytes += len(output)
-		results[index].Output = string(output)
-		if status != 0 {
-			// WHY: scripts and command output may contain credentials; callers get
-			// enough stable evidence to classify the failed check without leakage.
-			results[index].Err = fmt.Errorf("remote batch command %d failed with status %d", index, status)
-		}
+		totalOutputBytes += outBytes
+		results[expectedIndex] = res
 	}
 	return results, nil
+}
+
+func parseBatchHeader(fields []string, expectedIndex int) (int, int, error) {
+	if len(fields) != 5 || fields[0] != batchFramePrefix {
+		return 0, 0, fmt.Errorf("remote batch frame %d is malformed", expectedIndex)
+	}
+	index, err := strconv.Atoi(fields[1])
+	if err != nil || index != expectedIndex {
+		return 0, 0, fmt.Errorf("remote batch frame %d has invalid index", expectedIndex)
+	}
+	status, err := strconv.Atoi(fields[2])
+	if err != nil || status < 0 || status > maxExitStatus {
+		return 0, 0, fmt.Errorf("remote batch frame %d has invalid status", expectedIndex)
+	}
+	overflow, err := strconv.Atoi(fields[3])
+	if err != nil || (overflow != batchOutputWithinLimit && overflow != batchCommandOutputExceeded) {
+		return 0, 0, fmt.Errorf("remote batch frame %d has invalid overflow status", expectedIndex)
+	}
+	return status, overflow, nil
+}
+
+func parseBatchFrame(line string, expectedIndex, totalOutputBytes int) (BatchResult, int, error) {
+	fields := strings.Split(line, "\t")
+	status, overflow, err := parseBatchHeader(fields, expectedIndex)
+	if err != nil {
+		return BatchResult{}, 0, err
+	}
+	if overflow == batchCommandOutputExceeded {
+		if fields[4] != "" {
+			return BatchResult{}, 0, fmt.Errorf("remote batch frame %d is malformed", expectedIndex)
+		}
+		return BatchResult{Err: &BatchCommandOutputLimitError{Index: expectedIndex, Limit: maxBatchCommandOutputBytes}}, 0, nil
+	}
+	output, err := decodeBatchCommandOutput(fields[4], expectedIndex)
+	if err != nil {
+		return BatchResult{}, 0, err
+	}
+	if len(output) > maxBatchOutputBytes-totalOutputBytes {
+		return BatchResult{}, 0, &BatchOutputLimitError{Limit: maxBatchOutputBytes}
+	}
+	res := BatchResult{Output: string(output)}
+	if status != 0 {
+		// WHY: scripts and command output may contain credentials; callers get
+		// enough stable evidence to classify the failed check without leakage.
+		res.Err = fmt.Errorf("remote batch command %d failed with status %d", expectedIndex, status)
+	}
+	return res, len(output), nil
 }
 
 func decodeBatchCommandOutput(encoded string, index int) ([]byte, error) {

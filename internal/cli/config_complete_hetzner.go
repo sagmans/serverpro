@@ -2,14 +2,22 @@ package cli
 
 import "github.com/sagmans/serverpro/internal/config"
 
+func (a *app) maybeMergeLiveCatalogChoices(base catalogChoiceSet, location string, ask bool) (catalogChoiceSet, error) {
+	if !ask {
+		return base, nil
+	}
+	liveChoices, ok, err := a.liveCatalogChoices(location)
+	if err != nil || !ok {
+		return base, err
+	}
+	return mergeCatalogChoices(base, liveChoices), nil
+}
+
 func (a *app) completeComputeConfig(cfg *config.Config, ask bool) error {
 	choices := catalogChoiceSet{locations: computeLocationChoices(), sizes: computeSizeChoices(), images: computeImageChoices()}
-	if ask {
-		if liveChoices, ok, err := a.liveCatalogChoices(""); err != nil {
-			return err
-		} else if ok {
-			choices = mergeCatalogChoices(choices, liveChoices)
-		}
+	var err error
+	if choices, err = a.maybeMergeLiveCatalogChoices(choices, "", ask); err != nil {
+		return err
 	}
 	if cfg.Compute.Name == "" {
 		cfg.Compute.Name = config.ServerResourceName(cfg.Namespace, cfg.Server)
@@ -28,21 +36,14 @@ func (a *app) completeComputeConfig(cfg *config.Config, ask bool) error {
 		if err := a.promptChoiceWhen(ask, "compute location", &cfg.Compute.Location, choices.locations); err != nil {
 			return err
 		}
-		if ask {
-			if liveChoices, ok, err := a.liveCatalogChoices(cfg.Compute.Location); err != nil {
-				return err
-			} else if ok {
-				choices = mergeCatalogChoices(choices, liveChoices)
-			}
+		if choices, err = a.maybeMergeLiveCatalogChoices(choices, cfg.Compute.Location, ask); err != nil {
+			return err
 		}
 	}
 	if err := a.promptChoiceWhen(ask, "compute size", &cfg.Compute.Size, choices.sizes); err != nil {
 		return err
 	}
-	if err := a.promptChoiceWhen(ask, "compute image", &cfg.Compute.Image, choices.images); err != nil {
-		return err
-	}
-	return nil
+	return a.promptChoiceWhen(ask, "compute image", &cfg.Compute.Image, choices.images)
 }
 
 func mergeCatalogChoices(fallback, live catalogChoiceSet) catalogChoiceSet {

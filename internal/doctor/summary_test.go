@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+func expectedSummaryCountsAndResults(results []Result) (Counts, []Result) {
+	var want []Result
+	counts := Counts{}
+	countByStatus := map[Status]*int{
+		Pass: &counts.Pass,
+		Warn: &counts.Warn,
+		Fail: &counts.Fail,
+		Skip: &counts.Skip,
+	}
+	for _, result := range results {
+		counts.Total++
+		if counter, ok := countByStatus[result.Status]; ok {
+			*counter++
+		}
+		if result.Status != Pass {
+			want = append(want, result)
+		}
+	}
+	return counts, want
+}
+
 func TestSummaryCountsOrderAndStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -22,24 +43,7 @@ func TestSummaryCountsOrderAndStatus(t *testing.T) {
 			if got.Namespace != "namespace" || got.Server != "server" || got.ReportPath != "/report" || got.Status != tc.want || got.Counts.Total != len(tc.statuses) {
 				t.Fatalf("summary = %+v", got)
 			}
-			var want []Result
-			counts := Counts{}
-			for _, result := range report.Results {
-				counts.Total++
-				switch result.Status {
-				case Pass:
-					counts.Pass++
-				case Warn:
-					counts.Warn++
-				case Fail:
-					counts.Fail++
-				case Skip:
-					counts.Skip++
-				}
-				if result.Status != Pass {
-					want = append(want, result)
-				}
-			}
+			counts, want := expectedSummaryCountsAndResults(report.Results)
 			if got.Counts != counts || len(got.Results) != len(want) || got.Results == nil {
 				t.Fatalf("counts/results = %+v", got)
 			}

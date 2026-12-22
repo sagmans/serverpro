@@ -10,6 +10,52 @@ import (
 	"github.com/sagmans/serverpro/internal/provider/httpjson"
 )
 
+func verifyDropletForDelete(ctx context.Context, client Client, request compute.DeleteServerRequest) (int64, bool, *compute.Diagnostic) {
+	id, idErr := dropletID(request.Record)
+	if idErr != nil {
+		return 0, false, nil
+	}
+	current, err := client.GetDroplet(ctx, id)
+	if err != nil {
+		if httpjson.IsStatus(err, http.StatusNotFound) {
+			return id, false, nil
+		}
+		diag := failure(request.Account.Token, "provider ownership check failed", err)[0]
+		return 0, false, &diag
+	}
+	if err := validateLiveDropletOwnership(request.Record, current); err != nil {
+		return 0, false, &compute.Diagnostic{Status: compute.Fail, Message: err.Error()}
+	}
+	return id, true, nil
+}
+
+func verifyFirewallForDelete(ctx context.Context, client Client, request compute.DeleteServerRequest, accessPolicyID string, dropletExists bool) (bool, *compute.Diagnostic) {
+	firewall, err := client.GetFirewall(ctx, accessPolicyID)
+	if err != nil {
+		if httpjson.IsStatus(err, http.StatusNotFound) {
+			return false, nil
+		}
+		diag := failure(request.Account.Token, "provider access policy ownership check failed", err)[0]
+		return false, &diag
+	}
+	if err := validateLiveFirewallOwnership(request.Record, firewall); err != nil {
+		if !legacyFirewallTargetsServer(request.Record, firewall) {
+			return false, &compute.Diagnostic{Status: compute.Fail, Message: err.Error()}
+		}
+		// Historical ownership tags attach a firewall to every matching
+		// Droplet, so live inventory must bound their deletion impact.
+		droplets, listErr := client.ListDroplets(ctx)
+		if listErr != nil {
+			diag := failure(request.Account.Token, "provider legacy access policy impact check failed", listErr)[0]
+			return false, &diag
+		}
+		if impactErr := validateLegacyFirewallImpact(request.Record, firewall, dropletExists, droplets); impactErr != nil {
+			return false, &compute.Diagnostic{Status: compute.Fail, Message: impactErr.Error()}
+		}
+	}
+	return true, nil
+}
+
 func (p ComputeProvider) Delete(ctx context.Context, request compute.DeleteServerRequest) compute.Diagnostics {
 	if request.Account.Token == "" {
 		return compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
@@ -24,48 +70,22 @@ func (p ComputeProvider) Delete(ctx context.Context, request compute.DeleteServe
 		return compute.Diagnostics{{Status: compute.Fail, Message: idErr.Error()}}
 	}
 
-	var current Droplet
-	dropletExists := false
+	verifiedID, dropletExists, diag := verifyDropletForDelete(ctx, client, request)
+	if diag != nil {
+		return compute.Diagnostics{*diag}
+	}
 	if idErr == nil {
-		var err error
-		current, err = client.GetDroplet(ctx, id)
-		if err != nil && !httpjson.IsStatus(err, http.StatusNotFound) {
-			return failure(request.Account.Token, "provider ownership check failed", err)
-		}
-		dropletExists = err == nil
-		if dropletExists {
-			if err := validateLiveDropletOwnership(request.Record, current); err != nil {
-				return compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
-			}
-		}
+		id = verifiedID
 	}
 
 	// Validate every tracked resource before the first DELETE so a rejected
 	// access policy cannot leave a partially deleted provider graph.
-	var firewall Firewall
 	firewallExists := false
 	if hasFirewall {
-		var err error
-		firewall, err = client.GetFirewall(ctx, accessPolicyID)
-		if err != nil && !httpjson.IsStatus(err, http.StatusNotFound) {
-			return failure(request.Account.Token, "provider access policy ownership check failed", err)
-		}
-		firewallExists = err == nil
-		if firewallExists {
-			if err := validateLiveFirewallOwnership(request.Record, firewall); err != nil {
-				if !legacyFirewallTargetsServer(request.Record, firewall) {
-					return compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
-				}
-				// Historical ownership tags attach a firewall to every matching
-				// Droplet, so live inventory must bound their deletion impact.
-				droplets, listErr := client.ListDroplets(ctx)
-				if listErr != nil {
-					return failure(request.Account.Token, "provider legacy access policy impact check failed", listErr)
-				}
-				if impactErr := validateLegacyFirewallImpact(request.Record, firewall, dropletExists, droplets); impactErr != nil {
-					return compute.Diagnostics{{Status: compute.Fail, Message: impactErr.Error()}}
-				}
-			}
+		var fwDiag *compute.Diagnostic
+		firewallExists, fwDiag = verifyFirewallForDelete(ctx, client, request, accessPolicyID, dropletExists)
+		if fwDiag != nil {
+			return compute.Diagnostics{*fwDiag}
 		}
 	}
 

@@ -18,6 +18,7 @@ const metadataUserDataPath = "/hetzner/v1/userdata"
 type ClientFactory func(token string) Client
 
 type ComputeProvider struct {
+	providerutil.CatalogDoctor[Client, []Location, Catalog]
 	newClient ClientFactory
 }
 
@@ -25,38 +26,7 @@ func NewComputeProvider(factory ClientFactory) ComputeProvider {
 	if factory == nil {
 		factory = New
 	}
-	return ComputeProvider{newClient: factory}
-}
-
-func (p ComputeProvider) Name() compute.ProviderName { return compute.ProviderName("hetzner") }
-
-// MetadataUserDataPath lets doctor check what this provider's metadata
-// service still serves to every local process on the server.
-func (p ComputeProvider) MetadataUserDataPath() string { return metadataUserDataPath }
-
-func (p ComputeProvider) Capabilities(context.Context) compute.Capabilities {
-	return compute.Capabilities{CreateServer: true, DeleteServer: true, PowerServer: true, Catalog: true, ListServers: true}
-}
-
-func (p ComputeProvider) Doctor(ctx context.Context, account compute.Account) compute.Diagnostics {
-	if account.Token == "" {
-		return compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
-	}
-	if _, err := p.newClient(account.Token).Locations(ctx); err != nil {
-		return p.failure(account.Token, "provider credential validation failed", err)
-	}
-	return compute.Diagnostics{{Status: compute.Pass, Message: "provider credential valid"}}
-}
-
-func (p ComputeProvider) Catalog(ctx context.Context, query compute.CatalogQuery) (compute.Catalog, compute.Diagnostics) {
-	if query.Account.Token == "" {
-		return compute.Catalog{}, compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
-	}
-	catalog, err := p.newClient(query.Account.Token).Catalog(ctx)
-	if err != nil {
-		return compute.Catalog{}, p.failure(query.Account.Token, "provider catalog failed", err)
-	}
-	return mapCatalog(catalog, query.Location), compute.Diagnostics{{Status: compute.Pass, Message: "provider catalog loaded"}}
+	return ComputeProvider{CatalogDoctor: providerutil.NewCatalogDoctor(compute.ProviderName("hetzner"), metadataUserDataPath, factory, (Client).Locations, (Client).Catalog, mapCatalog), newClient: factory}
 }
 
 func (p ComputeProvider) Create(ctx context.Context, request compute.CreateServerRequest) (compute.ServerRecord, compute.Diagnostics) {
@@ -119,15 +89,9 @@ func (p ComputeProvider) List(ctx context.Context, query compute.ListServersQuer
 }
 
 func (p ComputeProvider) Status(ctx context.Context, ref compute.ServerRef) (compute.ServerStatus, compute.Diagnostics) {
-	if ref.Account.Token == "" {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
-	}
-	if err := validateReadRequest(ref.Record, p.Name()); err != nil {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
-	}
-	id, err := serverID(ref.Record)
-	if err != nil {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
+	id, diag := providerutil.PrepareRecordAction(ref.Account.Token, ref.Record, p.Name(), validateReadRequest, serverID)
+	if diag != nil {
+		return compute.ServerStatus{}, diag
 	}
 	srv, err := p.newClient(ref.Account.Token).GetServer(ctx, id)
 	if err != nil {
@@ -137,15 +101,9 @@ func (p ComputeProvider) Status(ctx context.Context, ref compute.ServerRef) (com
 }
 
 func (p ComputeProvider) Power(ctx context.Context, request compute.PowerRequest) (compute.ServerStatus, compute.Diagnostics) {
-	if request.Account.Token == "" {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: "provider credential missing"}}
-	}
-	id, err := serverID(request.Record)
-	if err != nil {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
-	}
-	if err := validateMutationRequest(request.Record, p.Name()); err != nil {
-		return compute.ServerStatus{}, compute.Diagnostics{{Status: compute.Fail, Message: err.Error()}}
+	id, diag := providerutil.PrepareRecordAction(request.Account.Token, request.Record, p.Name(), validateMutationRequest, serverID)
+	if diag != nil {
+		return compute.ServerStatus{}, diag
 	}
 	client := p.newClient(request.Account.Token)
 	current, err := client.GetServer(ctx, id)

@@ -177,6 +177,29 @@ func lockRelease(file *os.File, fd int) func() {
 	}
 }
 
+func writeAtomicTempFile(dir, tempPattern string, body []byte, fileMode os.FileMode, syncFile bool) (string, error) {
+	tmp, err := os.CreateTemp(dir, tempPattern)
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	if err := tmp.Chmod(fileMode); err != nil {
+		_ = tmp.Close()
+		return tmpPath, err
+	}
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		return tmpPath, err
+	}
+	if syncFile {
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return tmpPath, err
+		}
+	}
+	return tmpPath, tmp.Close()
+}
+
 func AtomicWrite(path string, body []byte, opt WriteOptions) error {
 	fileMode := opt.FileMode
 	if fileMode == 0 {
@@ -197,27 +220,11 @@ func AtomicWrite(path string, body []byte, opt WriteOptions) error {
 	if err := os.Chmod(dir, dirMode); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, tempPattern)
+	tmpPath, err := writeAtomicTempFile(dir, tempPattern, body, fileMode, opt.Sync)
+	if tmpPath != "" {
+		defer func() { _ = os.Remove(tmpPath) }()
+	}
 	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(fileMode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if opt.Sync {
-		if err := tmp.Sync(); err != nil {
-			_ = tmp.Close()
-			return err
-		}
-	}
-	if err := tmp.Close(); err != nil {
 		return err
 	}
 	if opt.BeforeRename != nil {

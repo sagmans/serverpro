@@ -40,6 +40,24 @@ func (a *app) maybeSetupGitHubAccess(ctx context.Context, cfg config.Config, st 
 	return a.reloadGitConfig(cfg)
 }
 
+func (a *app) configureRemoteGitDevAccess(ctx context.Context, cfg config.Config, st state.State, sudoPassword, pat string) error {
+	if err := a.verifyGitHubSSHWithRetry(ctx, cfg, st, sudoPassword); err != nil {
+		return err
+	}
+	if err := a.configureGitIdentity(ctx, cfg, st, sudoPassword); err != nil {
+		return err
+	}
+	if cfg.Git.Signing {
+		if err := a.setupGitSigning(ctx, cfg, st, sudoPassword); err != nil {
+			return err
+		}
+	}
+	if err := a.setupRequiredGitHubCLI(ctx, cfg, st, sudoPassword, pat); err != nil {
+		return err
+	}
+	return a.persistGitHubPAT(cfg, pat)
+}
+
 func (a *app) setupGitDevIdentity(ctx context.Context, cfg config.Config, st state.State, sudoPassword string, progress *commandProgress) error {
 	if progress != nil {
 		if err := progress.emit(progressPhaseGitIdentity); err != nil {
@@ -73,21 +91,7 @@ func (a *app) setupGitDevIdentity(ctx context.Context, cfg config.Config, st sta
 	if err := a.confirm("Authentication key added to your GitHub account?"); err != nil {
 		return err
 	}
-	if err := a.verifyGitHubSSHWithRetry(ctx, cfg, st, sudoPassword); err != nil {
-		return err
-	}
-	if err := a.configureGitIdentity(ctx, cfg, st, sudoPassword); err != nil {
-		return err
-	}
-	if cfg.Git.Signing {
-		if err := a.setupGitSigning(ctx, cfg, st, sudoPassword); err != nil {
-			return err
-		}
-	}
-	if err := a.setupRequiredGitHubCLI(ctx, cfg, st, sudoPassword, pat); err != nil {
-		return err
-	}
-	if err := a.persistGitHubPAT(cfg, pat); err != nil {
+	if err := a.configureRemoteGitDevAccess(ctx, cfg, st, sudoPassword, pat); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(a.promptWriter(), "GitHub development access configured")

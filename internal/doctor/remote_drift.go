@@ -155,42 +155,53 @@ func remoteGradedFixableDriftSpecification(name, command string, grade outputGra
 		liveCommands:     []string{fixCommand},
 		refreshAfterLive: []string{fixCommand},
 		run: func(ctx context.Context, runner remote.Runner, user, host string, opt Options) []Result {
-			if opt.refreshBaseline {
-				// The batch baseline predates a repair earlier in this run.
-				discardBaseline(runner, command)
-			}
-			out, err := gradedRun(ctx, runner, user, host, command, grade)
-			result := driftResult(name, out, err, remediation)
-			if err != nil || result.Status == Pass || !opt.Fix || (fixable != nil && !fixable(result)) {
-				return []Result{result}
-			}
-			if opt.fixRan != nil && opt.fixRan(fixCommand) {
-				return []Result{fail("remote", name, result.Evidence+repairAlreadyRanEvidence, repairAlreadyRanRemediation)}
-			}
-			if guard != nil {
-				if err := guard(ctx, opt); err != nil {
-					return []Result{fail("remote", name, result.Evidence+"; fix not run: "+err.Error(), remediation)}
-				}
-			}
-			fixOut, fixErr := runner.Run(ctx, user, host, fixCommand)
-			if fixErr != nil {
-				return []Result{fail("remote", name, result.Evidence+"; fix failed: "+remoteFailureEvidence(fixOut, fixErr), remediation)}
-			}
-			out, err = gradedRun(ctx, runner, user, host, command, grade)
-			after := driftResult(name, out, err, remediation)
-			if after.Status == Pass {
-				return []Result{fixedResult(name, after.Evidence, fixOut, remediation)}
-			}
-			if err == nil && fixable != nil && !fixable(after) {
-				// The repair settled every finding it covers. What is left is
-				// report-only, so it keeps its own severity instead of reading
-				// as a repair that failed.
-				after.Evidence = repairPartialEvidence + after.Evidence
-				return []Result{after}
-			}
-			return []Result{fail("remote", name, "fix applied but drift remains: "+after.Evidence, remediation)}
+			return runGradedFixableDrift(ctx, runner, user, host, opt, name, command, grade, remediation, fixCommand, fixable, guard)
 		},
 	}
+}
+
+func runGradedFixableDrift(ctx context.Context, runner remote.Runner, user, host string, opt Options, name, command string, grade outputGrader, remediation, fixCommand string, fixable func(Result) bool, guard func(context.Context, Options) error) []Result {
+	if opt.refreshBaseline {
+		// The batch baseline predates a repair earlier in this run.
+		discardBaseline(runner, command)
+	}
+	out, err := gradedRun(ctx, runner, user, host, command, grade)
+	result := driftResult(name, out, err, remediation)
+	if err != nil || result.Status == Pass || !opt.Fix || (fixable != nil && !fixable(result)) {
+		return []Result{result}
+	}
+	if blocked, ok := checkDriftRepairPreconditions(ctx, opt, name, result, fixCommand, remediation, guard); !ok {
+		return []Result{blocked}
+	}
+	fixOut, fixErr := runner.Run(ctx, user, host, fixCommand)
+	if fixErr != nil {
+		return []Result{fail("remote", name, result.Evidence+"; fix failed: "+remoteFailureEvidence(fixOut, fixErr), remediation)}
+	}
+	out, err = gradedRun(ctx, runner, user, host, command, grade)
+	after := driftResult(name, out, err, remediation)
+	if after.Status == Pass {
+		return []Result{fixedResult(name, after.Evidence, fixOut, remediation)}
+	}
+	if err == nil && fixable != nil && !fixable(after) {
+		// The repair settled every finding it covers. What is left is
+		// report-only, so it keeps its own severity instead of reading
+		// as a repair that failed.
+		after.Evidence = repairPartialEvidence + after.Evidence
+		return []Result{after}
+	}
+	return []Result{fail("remote", name, "fix applied but drift remains: "+after.Evidence, remediation)}
+}
+
+func checkDriftRepairPreconditions(ctx context.Context, opt Options, name string, result Result, fixCommand, remediation string, guard func(context.Context, Options) error) (Result, bool) {
+	if opt.fixRan != nil && opt.fixRan(fixCommand) {
+		return fail("remote", name, result.Evidence+repairAlreadyRanEvidence, repairAlreadyRanRemediation), false
+	}
+	if guard != nil {
+		if err := guard(ctx, opt); err != nil {
+			return fail("remote", name, result.Evidence+"; fix not run: "+err.Error(), remediation), false
+		}
+	}
+	return Result{}, true
 }
 
 // fixedResult keeps the warnings a repair prints: a repair can succeed and

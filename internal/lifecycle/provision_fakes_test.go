@@ -143,10 +143,13 @@ func (f *fakeCloudflare) TunnelToken(context.Context, string) (string, error) {
 	return "cf-token", nil
 }
 
-// TunnelIngress reports only the catch-all rule that ends every remotely
-// managed ingress, so the OpenSSH preflight reads a rule and finds no route.
+// TunnelIngress reports a non-SSH web origin plus the catch-all rule that ends
+// every remotely managed ingress, so the OpenSSH preflight exercises URL parsing and finds no SSH route.
 func (f *fakeCloudflare) TunnelIngress(context.Context, string) (cloudflare.TunnelRemoteConfig, error) {
-	return cloudflare.TunnelRemoteConfig{Rules: []cloudflare.TunnelIngressRule{{Service: "http_status:404"}}}, nil
+	return cloudflare.TunnelRemoteConfig{Rules: []cloudflare.TunnelIngressRule{
+		{Service: "http://127.0.0.1:8080"},
+		{Service: "http_status:404"},
+	}}, nil
 }
 
 type fakeRemote struct {

@@ -47,8 +47,7 @@ func (a *app) runCreateCommand(cmd *cobra.Command) error {
 		return err
 	}
 	defer unlockOperation()
-	var creds credentials.Set
-	creds, _, err = a.ensureCredentials(cfg)
+	creds, _, err := a.ensureCredentials(cfg)
 	if err != nil {
 		return err
 	}
@@ -57,34 +56,46 @@ func (a *app) runCreateCommand(cmd *cobra.Command) error {
 		return err
 	}
 	progress := a.newCommandProgress()
-	if err := progress.emit(progressPhasePreflight); err != nil {
-		return err
-	}
-	computeRecorded, err := stateRecordsCompute(stPath)
+	sudoPassword, err := a.prepareCreateAuthorization(cmd.Context(), cfg, stPath, creds, progress)
 	if err != nil {
 		return err
 	}
-	if err := a.preflight(cmd.Context(), cfg, creds, computeRecorded); err != nil {
-		return err
+	return a.executeCreateWorkflow(cmd.Context(), cfg, stPath, providerAccount, creds, sudoPassword, progress)
+}
+
+func (a *app) prepareCreateAuthorization(ctx context.Context, cfg config.Config, stPath string, creds credentials.Set, progress *commandProgress) (string, error) {
+	if err := progress.emit(progressPhasePreflight); err != nil {
+		return "", err
+	}
+	computeRecorded, err := stateRecordsCompute(stPath)
+	if err != nil {
+		return "", err
+	}
+	if err := a.preflight(ctx, cfg, creds, computeRecorded); err != nil {
+		return "", err
 	}
 	if !a.yes {
 		if a.nonInteractive {
-			return errors.New("--yes required for non-interactive create")
+			return "", errors.New("--yes required for non-interactive create")
 		}
 		if err := a.confirm("Create live provider server with Tailscale access and optional ingress, then run doctor?"); err != nil {
-			return err
+			return "", err
 		}
 	}
 	sudoPassword, err := a.resolveSudoPasswordWithLabel(cfg, "choose sudo password for new remote admin user")
 	if err != nil {
-		return err
+		return "", err
 	}
 	// The password is set on the host over SSH after first boot; no hash of it
 	// ever enters cloud-init user data.
 	if err := lifecycle.ValidateAdminPassword(sudoPassword); err != nil {
-		return err
+		return "", err
 	}
-	unlockTailnet, err := state.LockTailnetPolicy(cmd.Context(), config.RegistryPath(), cfg.Access.Tailscale.Tailnet)
+	return sudoPassword, nil
+}
+
+func (a *app) executeCreateWorkflow(ctx context.Context, cfg config.Config, stPath string, providerAccount compute.Account, creds credentials.Set, sudoPassword string, progress *commandProgress) error {
+	unlockTailnet, err := state.LockTailnetPolicy(ctx, config.RegistryPath(), cfg.Access.Tailscale.Tailnet)
 	if err != nil {
 		return err
 	}
@@ -97,7 +108,7 @@ func (a *app) runCreateCommand(cmd *cobra.Command) error {
 	if err := a.upsertRegistryEntry(cfg, stPath); err != nil {
 		return err
 	}
-	provisionCtx, cancelProvision := context.WithTimeout(cmd.Context(), createPhaseTimeout)
+	provisionCtx, cancelProvision := context.WithTimeout(ctx, createPhaseTimeout)
 	defer cancelProvision()
 	if err := progress.emit(progressPhaseProvision); err != nil {
 		return err
@@ -109,14 +120,14 @@ func (a *app) runCreateCommand(cmd *cobra.Command) error {
 	if err != nil {
 		return redact.New(a.redactionSecrets(creds)...).Error(err)
 	}
-	cfg, err = a.maybeSetupGitHubAccess(cmd.Context(), cfg, st, sudoPassword, progress)
+	cfg, err = a.maybeSetupGitHubAccess(ctx, cfg, st, sudoPassword, progress)
 	if err != nil {
 		return redact.New(a.redactionSecrets(creds)...).Error(err)
 	}
 	if err := progress.emit(progressPhaseDoctor); err != nil {
 		return err
 	}
-	doctorCtx, cancelDoctor := context.WithTimeout(cmd.Context(), createPhaseTimeout)
+	doctorCtx, cancelDoctor := context.WithTimeout(ctx, createPhaseTimeout)
 	defer cancelDoctor()
 	report := a.doctorReport(doctorCtx, cfg, st, creds, sudoPassword)
 	if err := a.writeDoctorReport(cfg, creds, report); err != nil {

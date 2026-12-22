@@ -122,6 +122,40 @@ func lockImportAttempt(ctx context.Context, attempt importAttempt) (func(), erro
 	return unlock, nil
 }
 
+func loadExistingImportContext(attempt importAttempt, opts *ImportOptions) error {
+	existingState, err := state.Load(attempt.statePath)
+	if err != nil {
+		return fmt.Errorf("load existing state: %v", err)
+	}
+	opts.existingState = &existingState
+	opts.checkConfigSource = true
+	source, readErr := os.ReadFile(config.Expand(attempt.configPath))
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("load existing config: %v", readErr)
+	}
+	existingConfig, loadErr := config.LoadPartialBytes(source)
+	if loadErr == nil {
+		restoreMandatoryTailscaleAccess(&existingConfig)
+		if opts.Force {
+			loadErr = existingConfig.Validate()
+		}
+	}
+	if loadErr != nil {
+		return fmt.Errorf("load existing config: %v", loadErr)
+	}
+	existingCredentials, credentialsErr := credentials.LoadPartial(existingConfig)
+	if credentialsErr != nil {
+		return fmt.Errorf("load existing credentials: %v", credentialsErr)
+	}
+	opts.existingConfig = &existingConfig
+	opts.existingConfigSource = source
+	opts.existingCredentials = &existingCredentials
+	return nil
+}
+
 func executeImportAttempt(ctx context.Context, attempt importAttempt, opts ImportOptions, exists bool) Result {
 	resumable, err := importIsResumable(attempt.statePath, attempt.candidate)
 	if err != nil {
@@ -133,33 +167,8 @@ func executeImportAttempt(ctx context.Context, attempt importAttempt, opts Impor
 	// WHY: a matching retry must continue the original forced merge instead of
 	// rebuilding defaults after a later transaction stage failed.
 	if exists && (opts.Force || resumable) {
-		existingState, loadErr := state.Load(attempt.statePath)
-		if loadErr != nil {
-			return importFailed(attempt.result, "load existing state: %v", loadErr)
-		}
-		opts.existingState = &existingState
-		opts.checkConfigSource = true
-		source, readErr := os.ReadFile(config.Expand(attempt.configPath))
-		if readErr == nil {
-			existingConfig, loadErr := config.LoadPartialBytes(source)
-			if loadErr == nil {
-				restoreMandatoryTailscaleAccess(&existingConfig)
-				if opts.Force {
-					loadErr = existingConfig.Validate()
-				}
-			}
-			if loadErr != nil {
-				return importFailed(attempt.result, "load existing config: %v", loadErr)
-			}
-			existingCredentials, credentialsErr := credentials.LoadPartial(existingConfig)
-			if credentialsErr != nil {
-				return importFailed(attempt.result, "load existing credentials: %v", credentialsErr)
-			}
-			opts.existingConfig = &existingConfig
-			opts.existingConfigSource = source
-			opts.existingCredentials = &existingCredentials
-		} else if !errors.Is(readErr, os.ErrNotExist) {
-			return importFailed(attempt.result, "load existing config: %v", readErr)
+		if err := loadExistingImportContext(attempt, &opts); err != nil {
+			return importFailed(attempt.result, "%v", err)
 		}
 	}
 	cfg, st, err := enrichImportArtifacts(ctx, attempt.candidate, opts)
