@@ -2,7 +2,6 @@ package digitalocean
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,25 +11,12 @@ import (
 
 func TestCreateFirewallSendsTaggedTailscaleAndOutboundRules(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/firewalls" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"firewall":{"id":"fw-9","name":"prod-web-deny-public","tags":["serverpro.server:web"]}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/firewalls", "", &got, http.StatusOK, `{"firewall":{"id":"fw-9","name":"prod-web-deny-public","tags":["serverpro.server:web"]}}`)
 
 	fw, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateFirewall(context.Background(), CreateFirewallInput{
 		Name: "prod-web-deny-public",
 		Tags: []string{"managed-by:serverpro", "serverpro.namespace:prod", "serverpro.server:web"},
 	})
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,23 +29,7 @@ func TestCreateFirewallSendsTaggedTailscaleAndOutboundRules(t *testing.T) {
 
 func TestCreateDropletSendsIPv4OnlyAndRawUserData(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/droplets" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer token" {
-			handlerErr.Record(w, "missing auth header")
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"droplet":{"id":3164444,"name":"prod-web","status":"new","networks":{"v4":[],"v6":[]},"tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/droplets", "token", &got, http.StatusOK, `{"droplet":{"id":3164444,"name":"prod-web","status":"new","networks":{"v4":[],"v6":[]},"tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`)
 
 	droplet, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateDroplet(context.Background(), CreateDropletInput{
 		Name:     "prod-web",
@@ -69,7 +39,6 @@ func TestCreateDropletSendsIPv4OnlyAndRawUserData(t *testing.T) {
 		Tags:     []string{"managed-by:serverpro", "serverpro.namespace:prod", "serverpro.server:web"},
 		UserData: "#cloud-config",
 	})
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,14 +85,7 @@ func TestFindDropletByNameFiltersAndReturnsSingleMatch(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	droplet, err := NewWithHTTP("token", ts.URL, ts.Client()).FindDropletByName(context.Background(), "prod-web")
-	handlerErr.Check()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if droplet.ID != 3164444 {
-		t.Fatalf("bad droplet: %+v", droplet)
-	}
+	assertFindDropletID(t, ts.URL, ts.Client(), handlerErr, 3164444)
 }
 
 func TestFindDropletByNameFollowsPagination(t *testing.T) {
@@ -143,13 +105,17 @@ func TestFindDropletByNameFollowsPagination(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
+	assertFindDropletID(t, ts.URL, ts.Client(), handlerErr, 3164444)
+}
 
-	droplet, err := NewWithHTTP("token", ts.URL, ts.Client()).FindDropletByName(context.Background(), "prod-web")
+func assertFindDropletID(t *testing.T, baseURL string, client *http.Client, handlerErr *testhttp.HandlerErrorRecorder, wantID int64) {
+	t.Helper()
+	droplet, err := NewWithHTTP("token", baseURL, client).FindDropletByName(context.Background(), "prod-web")
 	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if droplet.ID != 3164444 {
+	if droplet.ID != wantID {
 		t.Fatalf("bad droplet: %+v", droplet)
 	}
 }
@@ -242,24 +208,11 @@ func TestPowerEndpointsUseDigitalOceanActions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got map[string]any
-			handlerErr := testhttp.NewHandlerErrorRecorder(t)
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.URL.Path != "/droplets/3164444/actions" {
-					handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-					return
-				}
-				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-					handlerErr.Record(w, "decode request: %v", err)
-					return
-				}
-				_, _ = w.Write([]byte(`{"action":{"id":99,"status":"in-progress"}}`))
-			}))
-			defer ts.Close()
+			ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/droplets/3164444/actions", "", &got, http.StatusOK, `{"action":{"id":99,"status":"in-progress"}}`)
 
 			if err := tc.method(NewWithHTTP("token", ts.URL, ts.Client()), context.Background(), 3164444); err != nil {
 				t.Fatal(err)
 			}
-			handlerErr.Check()
 			if got["type"] != tc.action {
 				t.Fatalf("action = %q, want %q", got["type"], tc.action)
 			}

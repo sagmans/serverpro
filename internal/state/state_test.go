@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sagmans/serverpro/internal/testutil"
 )
 
 func stateTestPath(t *testing.T, name string) string {
@@ -83,13 +85,7 @@ func TestSaveResetsExistingFilePermissions(t *testing.T) {
 	if err := Save(path, State{Namespace: "prod", Server: "default"}); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %o", info.Mode().Perm())
-	}
+	testutil.AssertPrivateFileMode(t, path, 0o600)
 }
 
 func TestRemoveDurablySyncsStateDirectory(t *testing.T) {

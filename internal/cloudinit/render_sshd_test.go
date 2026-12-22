@@ -35,7 +35,8 @@ func TestRenderMainSSHDConfigHardeningScriptBehavior(t *testing.T) {
 			if runtime.GOOS == "darwin" {
 				caseScript = strings.Replace(caseScript, "sed -i -E ", "sed -i '' -E ", 1)
 			}
-			cmd := exec.Command("sh", "-c", caseScript)
+			cmd := exec.Command("sh", "-s")
+			cmd.Stdin = strings.NewReader(caseScript)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("hardening script failed: %v\n%s", err, out)
 			}

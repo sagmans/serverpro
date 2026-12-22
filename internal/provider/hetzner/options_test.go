@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sagmans/serverpro/internal/compute"
 	"github.com/sagmans/serverpro/internal/testhttp"
+	"github.com/sagmans/serverpro/internal/testutil"
 )
 
 func TestListOptionsParsesHetznerMetadata(t *testing.T) {
@@ -79,18 +81,22 @@ func TestListOptionsReadsPaginatedResponses(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
+	assertHetznerPaginatedCatalog(t, ts, handlerErr)
+}
+
+func assertHetznerPaginatedCatalog(t *testing.T, ts *httptest.Server, handlerErr *testhttp.HandlerErrorRecorder) {
+	t.Helper()
 	catalog, err := NewWithHTTP("token", ts.URL, ts.Client()).Catalog(context.Background())
 	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Locations) != 1 || catalog.Locations[0].Name != "fsn1" {
-		t.Fatalf("bad locations: %+v", catalog.Locations)
-	}
-	if len(catalog.ServerTypes) != 1 || catalog.ServerTypes[0].Name != "cax11" || !catalog.ServerTypes[0].SupportsLocation("fsn1") {
+	testutil.AssertCatalogEntry(t, compute.Catalog{
+		Locations: []compute.Location{{Name: catalog.Locations[0].Name}},
+		Sizes:     []compute.Size{{Name: catalog.ServerTypes[0].Name}},
+		Images:    []compute.Image{{Name: catalog.Images[0].Name, Architecture: catalog.Images[0].Architecture}},
+	}, nil, testutil.CatalogExpectation{Location: "fsn1", Size: "cax11", Image: "ubuntu-24.04", Architecture: "arm"})
+	if !catalog.ServerTypes[0].SupportsLocation("fsn1") {
 		t.Fatalf("bad server types: %+v", catalog.ServerTypes)
-	}
-	if len(catalog.Images) != 1 || catalog.Images[0].Name != "ubuntu-24.04" || catalog.Images[0].Architecture != "arm" {
-		t.Fatalf("bad images: %+v", catalog.Images)
 	}
 }

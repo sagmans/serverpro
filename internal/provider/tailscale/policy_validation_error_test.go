@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -73,20 +71,7 @@ func TestEnsureServerproPolicyRefusesWriteWhenValidationReportsFailure(t *testin
 			policyPosts := 0
 			handlerErr := testhttp.NewHandlerErrorRecorder(t)
 			defer handlerErr.Check()
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.Method + " " + r.URL.Path {
-				case "GET /tailnet/-/acl":
-					w.Header().Set("ETag", `"policy-v1"`)
-					_, _ = w.Write([]byte(`{"ssh":[]}`))
-				case "POST /tailnet/-/acl/validate":
-					_, _ = w.Write([]byte(tc.body))
-				case "POST /tailnet/-/acl":
-					policyPosts++
-				default:
-					handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-				}
-			}))
-			defer ts.Close()
+			ts := newEnsurePolicyServer(t, handlerErr, `"policy-v1"`, tc.body, &policyPosts)
 
 			_, err := NewWithHTTP("token", "-", ts.URL, ts.Client()).EnsureServerproPolicy(context.Background(), []string{"tag:serverpro-prod"}, []string{"tag:serverpro-prod"}, "deploy", "check-or-disabled", "", "check")
 			var validationErr *PolicyValidationError

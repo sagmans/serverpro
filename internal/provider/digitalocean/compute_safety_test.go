@@ -9,14 +9,30 @@ import (
 
 	"github.com/sagmans/serverpro/internal/compute"
 	"github.com/sagmans/serverpro/internal/testhttp"
+	"github.com/sagmans/serverpro/internal/testutil"
 )
+
+func runDeleteTestServer(t *testing.T, handler func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder), record compute.ServerRecord) compute.Diagnostics {
+	t.Helper()
+	handlerErr := testhttp.NewHandlerErrorRecorder(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler(w, r, handlerErr)
+	}))
+	defer srv.Close()
+	diagnostics := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) }).Delete(context.Background(), compute.DeleteServerRequest{
+		Account: compute.Account{Name: "prod", Provider: "digitalocean", Token: "token"},
+		Record:  record,
+	})
+	handlerErr.Check()
+	return diagnostics
+}
 
 func TestComputeProviderDeleteCleansFirewallWithoutDropletID(t *testing.T) {
 	deletedFirewall := false
 	targetTag := firewallTargetTag("prod", "web")
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	record := digitalOceanRecord()
+	record.ID = ""
+	diagnostics := runDeleteTestServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/firewalls/fw-9":
 			_, _ = w.Write([]byte(`{"firewall":{"id":"fw-9","name":"prod-web-deny-public","tags":["` + targetTag + `"]}}`))
@@ -26,16 +42,7 @@ func TestComputeProviderDeleteCleansFirewallWithoutDropletID(t *testing.T) {
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	record := digitalOceanRecord()
-	record.ID = ""
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "digitalocean", Token: "token"},
-		Record:  record,
-	})
+	}, record)
 	if !diagnostics.Passed() || !deletedFirewall {
 		t.Fatalf("diagnostics=%v deletedFirewall=%t", diagnostics.Err(), deletedFirewall)
 	}
@@ -116,9 +123,7 @@ func TestComputeProviderDeleteHandlesLegacyFirewallSelectorsSafely(t *testing.T)
 }
 
 func TestComputeProviderDeleteIgnoresMissingFirewall(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runDeleteTestServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/droplets/3164444":
 			_, _ = w.Write([]byte(`{"droplet":{"id":3164444,"name":"prod-web","status":"active","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
@@ -129,14 +134,7 @@ func TestComputeProviderDeleteIgnoresMissingFirewall(t *testing.T) {
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "digitalocean", Token: "token"},
-		Record:  digitalOceanRecord(),
-	})
+	}, digitalOceanRecord())
 	if !diagnostics.Passed() {
 		t.Fatalf("diagnostics=%v", diagnostics.Err())
 	}
@@ -145,9 +143,7 @@ func TestComputeProviderDeleteIgnoresMissingFirewall(t *testing.T) {
 func TestComputeProviderDeleteContinuesAfterDropletAlreadyDeleted(t *testing.T) {
 	deletedFirewall := false
 	targetTag := firewallTargetTag("prod", "web")
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runDeleteTestServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/droplets/3164444":
 			http.NotFound(w, r)
@@ -159,14 +155,7 @@ func TestComputeProviderDeleteContinuesAfterDropletAlreadyDeleted(t *testing.T) 
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "digitalocean", Token: "token"},
-		Record:  digitalOceanRecord(),
-	})
+	}, digitalOceanRecord())
 	if !diagnostics.Passed() || !deletedFirewall {
 		t.Fatalf("diagnostics=%v deletedFirewall=%t", diagnostics.Err(), deletedFirewall)
 	}
@@ -174,9 +163,7 @@ func TestComputeProviderDeleteContinuesAfterDropletAlreadyDeleted(t *testing.T) 
 
 func TestComputeProviderDeleteRejectsOwnershipMismatch(t *testing.T) {
 	deleteCalled := false
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runDeleteTestServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/droplets/3164444":
 			_, _ = w.Write([]byte(`{"droplet":{"id":3164444,"name":"other-web","tags":["managed-by:serverpro","serverpro.namespace:other","serverpro.server:web"]}}`))
@@ -185,83 +172,53 @@ func TestComputeProviderDeleteRejectsOwnershipMismatch(t *testing.T) {
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "digitalocean", Token: "token"},
-		Record:  digitalOceanRecord(),
-	})
+	}, digitalOceanRecord())
 	if diagnostics.Passed() || diagnostics.Err() == nil || !strings.Contains(diagnostics.Err().Error(), "ownership mismatch") || deleteCalled {
 		t.Fatalf("diagnostics=%v deleteCalled=%t", diagnostics.Err(), deleteCalled)
 	}
 }
 
-func TestComputeProviderDeleteRejectsMismatchedFirewall(t *testing.T) {
-	dropletDeleteCalled := false
-	firewallDeleteCalled := false
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/droplets/3164444":
-			_, _ = w.Write([]byte(`{"droplet":{"id":3164444,"name":"prod-web","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
-		case r.Method == http.MethodDelete && r.URL.Path == "/droplets/3164444":
-			dropletDeleteCalled = true
-			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodGet && r.URL.Path == "/firewalls/fw-9":
-			_, _ = w.Write([]byte(`{"firewall":{"id":"fw-9","name":"other-deny-public","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
-		case r.Method == http.MethodDelete && r.URL.Path == "/firewalls/fw-9":
-			firewallDeleteCalled = true
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "digitalocean", Token: "token"},
-		Record:  digitalOceanRecord(),
-	})
-	if diagnostics.Passed() || diagnostics.Err() == nil || !strings.Contains(diagnostics.Err().Error(), "ownership") || dropletDeleteCalled || firewallDeleteCalled {
-		t.Fatalf("diagnostics=%v dropletDeleteCalled=%t firewallDeleteCalled=%t", diagnostics.Err(), dropletDeleteCalled, firewallDeleteCalled)
-	}
-}
-
-func TestComputeProviderDeleteRejectsDirectFirewallDropletAttachments(t *testing.T) {
-	dropletDeleteCalled := false
-	firewallDeleteCalled := false
+func TestComputeProviderDeleteRejectsFirewallUnsafeState(t *testing.T) {
 	targetTag := firewallTargetTag("prod", "web")
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/droplets/3164444":
-			_, _ = w.Write([]byte(`{"droplet":{"id":3164444,"name":"prod-web","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
-		case r.Method == http.MethodDelete && r.URL.Path == "/droplets/3164444":
-			dropletDeleteCalled = true
-			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodGet && r.URL.Path == "/firewalls/fw-9":
-			_, _ = w.Write([]byte(`{"firewall":{"id":"fw-9","name":"prod-web-deny-public","tags":["` + targetTag + `"],"droplet_ids":[987654]}}`))
-		case r.Method == http.MethodDelete && r.URL.Path == "/firewalls/fw-9":
-			firewallDeleteCalled = true
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "digitalocean", Token: "token"},
-		Record:  digitalOceanRecord(),
-	})
-	if diagnostics.Passed() || diagnostics.Err() == nil || !strings.Contains(diagnostics.Err().Error(), "droplet attachment") || dropletDeleteCalled || firewallDeleteCalled {
-		t.Fatalf("diagnostics=%v dropletDeleteCalled=%t firewallDeleteCalled=%t", diagnostics.Err(), dropletDeleteCalled, firewallDeleteCalled)
+	for _, tc := range []struct {
+		name         string
+		firewallBody string
+		wantError    string
+	}{
+		{
+			name:         "mismatched ownership",
+			firewallBody: `{"firewall":{"id":"fw-9","name":"other-deny-public","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`,
+			wantError:    "ownership",
+		},
+		{
+			name:         "direct droplet attachment",
+			firewallBody: `{"firewall":{"id":"fw-9","name":"prod-web-deny-public","tags":["` + targetTag + `"],"droplet_ids":[987654]}}`,
+			wantError:    "droplet attachment",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dropletDeleteCalled := false
+			firewallDeleteCalled := false
+			diagnostics := runDeleteTestServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/droplets/3164444":
+					_, _ = w.Write([]byte(`{"droplet":{"id":3164444,"name":"prod-web","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
+				case r.Method == http.MethodDelete && r.URL.Path == "/droplets/3164444":
+					dropletDeleteCalled = true
+					w.WriteHeader(http.StatusNoContent)
+				case r.Method == http.MethodGet && r.URL.Path == "/firewalls/fw-9":
+					_, _ = w.Write([]byte(tc.firewallBody))
+				case r.Method == http.MethodDelete && r.URL.Path == "/firewalls/fw-9":
+					firewallDeleteCalled = true
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			}, digitalOceanRecord())
+			if diagnostics.Passed() || diagnostics.Err() == nil || !strings.Contains(diagnostics.Err().Error(), tc.wantError) || dropletDeleteCalled || firewallDeleteCalled {
+				t.Fatalf("diagnostics=%v dropletDeleteCalled=%t firewallDeleteCalled=%t", diagnostics.Err(), dropletDeleteCalled, firewallDeleteCalled)
+			}
+		})
 	}
 }
 
@@ -334,10 +291,7 @@ func TestComputeProviderCreateRedactsBootstrapDataFromDropletErrors(t *testing.T
 		Intent:        digitalOceanIntent(),
 		BootstrapData: bootstrapData,
 	})
-	message := diagnostics.Err().Error()
-	if diagnostics.Passed() || strings.Contains(message, authKey) || strings.Contains(message, passwordHash) || strings.Contains(message, bootstrapData) {
-		t.Fatalf("bootstrap secrets leaked in diagnostics: %v", diagnostics.Err())
-	}
+	testutil.AssertBootstrapRedaction(t, diagnostics, authKey, passwordHash, bootstrapData)
 }
 
 func digitalOceanRecord() compute.ServerRecord {

@@ -10,7 +10,14 @@ import (
 	"github.com/sagmans/serverpro/internal/compute"
 	"github.com/sagmans/serverpro/internal/ownership"
 	"github.com/sagmans/serverpro/internal/testhttp"
+	"github.com/sagmans/serverpro/internal/testutil"
 )
+
+func runHetznerListWithFirewalls(t *testing.T, serversJSON, firewallsJSON string) ([]compute.ServerRecord, compute.Diagnostics) {
+	t.Helper()
+	ts := testhttp.NewTwoRouteGetServer(t, "/servers", serversJSON, "/firewalls", firewallsJSON)
+	return NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) }).List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
+}
 
 func TestListServersPagesAndMapsOwnership(t *testing.T) {
 	page := 0
@@ -70,6 +77,7 @@ func TestListServersPagesAndMapsOwnership(t *testing.T) {
 }
 
 func TestListRejectsIncompleteManagedAccessPolicyRecovery(t *testing.T) {
+	const managedServer = `{"servers":[{"id":1,"name":"demo-web","labels":{"managed-by":"serverpro","serverpro-namespace":"demo","serverpro-server":"web"}}],"meta":{"pagination":{"next_page":null}}}`
 	for _, test := range []struct {
 		name      string
 		firewalls string
@@ -80,22 +88,7 @@ func TestListRejectsIncompleteManagedAccessPolicyRecovery(t *testing.T) {
 		{name: "missing id", firewalls: `{"firewalls":[{"name":"demo-web-deny-public","labels":{"managed-by":"serverpro","serverpro-namespace":"demo","serverpro-server":"web"}}],"meta":{"pagination":{"next_page":null}}}`, want: "id missing"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			handlerErr := testhttp.NewHandlerErrorRecorder(t)
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/servers":
-					_, _ = w.Write([]byte(`{"servers":[{"id":1,"name":"demo-web","labels":{"managed-by":"serverpro","serverpro-namespace":"demo","serverpro-server":"web"}}],"meta":{"pagination":{"next_page":null}}}`))
-				case "/firewalls":
-					_, _ = w.Write([]byte(test.firewalls))
-				default:
-					handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-				}
-			}))
-			defer ts.Close()
-
-			provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
-			_, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
-			handlerErr.Check()
+			_, diagnostics := runHetznerListWithFirewalls(t, managedServer, test.firewalls)
 			if err := diagnostics.Err(); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("diagnostics=%v", err)
 			}
@@ -104,19 +97,7 @@ func TestListRejectsIncompleteManagedAccessPolicyRecovery(t *testing.T) {
 }
 
 func TestListSkipsAccessPolicyInventoryWithoutManagedServers(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/servers" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		_, _ = w.Write([]byte(`{"servers":[{"id":1,"name":"manual","labels":{}}],"meta":{"pagination":{"next_page":null}}}`))
-	}))
-	defer ts.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
-	records, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
-	handlerErr.Check()
+	records, diagnostics := runHetznerListWithFirewalls(t, `{"servers":[{"id":1,"name":"manual","labels":{}}],"meta":{"pagination":{"next_page":null}}}`, "")
 	if err := diagnostics.Err(); err != nil || len(records) != 1 || len(records[0].ManagedResources) != 0 {
 		t.Fatalf("records=%+v diagnostics=%v", records, err)
 	}
@@ -124,18 +105,8 @@ func TestListSkipsAccessPolicyInventoryWithoutManagedServers(t *testing.T) {
 
 func TestListRedactsAccessPolicyInventoryFailure(t *testing.T) {
 	secret := "access-policy-list-secret"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/servers" {
-			_, _ = w.Write([]byte(`{"servers":[{"id":1,"name":"demo-web","labels":{"managed-by":"serverpro","serverpro-namespace":"demo","serverpro-server":"web"}}],"meta":{"pagination":{"next_page":null}}}`))
-			return
-		}
-		http.Error(w, secret, http.StatusForbidden)
-	}))
-	defer ts.Close()
-
+	ts := testhttp.NewPathOrErrorServer(t, "/servers", `{"servers":[{"id":1,"name":"demo-web","labels":{"managed-by":"serverpro","serverpro-namespace":"demo","serverpro-server":"web"}}],"meta":{"pagination":{"next_page":null}}}`, http.StatusForbidden, secret)
 	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
 	_, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: secret}})
-	if err := diagnostics.Err(); err == nil || !strings.Contains(err.Error(), "provider access policy list failed") || strings.Contains(err.Error(), secret) {
-		t.Fatalf("diagnostics=%v", err)
-	}
+	testutil.AssertRedactedErrorMessage(t, diagnostics, secret, "provider access policy list failed")
 }

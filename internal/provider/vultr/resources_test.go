@@ -3,7 +3,6 @@ package vultr
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,23 +12,7 @@ import (
 
 func TestCreateInstanceSendsIPv4OnlyAndBase64UserData(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/instances" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer token" {
-			handlerErr.Record(w, "missing auth header")
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"instance":{"id":"abc-123","label":"prod-web","main_ip":"203.0.113.10","status":"pending","power_status":"running","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/instances", "token", &got, http.StatusOK, `{"instance":{"id":"abc-123","label":"prod-web","main_ip":"203.0.113.10","status":"pending","power_status":"running","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`)
 
 	input := CreateInstanceInput{
 		Region:          "ewr",
@@ -42,7 +25,6 @@ func TestCreateInstanceSendsIPv4OnlyAndBase64UserData(t *testing.T) {
 		UserData:        "#cloud-config",
 	}
 	inst, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateInstance(context.Background(), input)
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,22 +53,9 @@ func TestCreateInstanceSendsIPv4OnlyAndBase64UserData(t *testing.T) {
 
 func TestCreateFirewallGroupSendsDescription(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/firewalls" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"firewall_group":{"id":"fw-9","description":"prod-web-deny-public"}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/firewalls", "", &got, http.StatusOK, `{"firewall_group":{"id":"fw-9","description":"prod-web-deny-public"}}`)
 
 	fw, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateFirewallGroup(context.Background(), "prod-web-deny-public")
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,19 +69,7 @@ func TestCreateFirewallGroupSendsDescription(t *testing.T) {
 
 func TestCreateFirewallRuleSendsIPTypeProtocolSubnetAndPort(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/firewalls/fw-9/rules" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"firewall_rule":{"id":1,"action":"accept","ip_type":"v4","protocol":"udp","port":"41641","subnet":"0.0.0.0","subnet_size":0}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/firewalls/fw-9/rules", "", &got, http.StatusOK, `{"firewall_rule":{"id":1,"action":"accept","ip_type":"v4","protocol":"udp","port":"41641","subnet":"0.0.0.0","subnet_size":0}}`)
 
 	rule, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateFirewallRule(context.Background(), "fw-9", CreateFirewallRuleInput{
 		IPType:     "v4",
@@ -122,7 +79,6 @@ func TestCreateFirewallRuleSendsIPTypeProtocolSubnetAndPort(t *testing.T) {
 		SubnetSize: 0,
 		Notes:      "tailscale wireguard",
 	})
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package hetzner
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,26 +11,9 @@ import (
 
 func TestCreateServerAttachesFirewallAndCloudInit(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/servers" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer token" {
-			handlerErr.Record(w, "missing auth header")
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"server":{"id":42,"name":"prod-01","labels":{"managed-by":"serverpro"},"public_net":{"ipv4":{"ip":"203.0.113.10"}}},"action":{"id":7,"status":"running"}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/servers", "token", &got, http.StatusOK, `{"server":{"id":42,"name":"prod-01","labels":{"managed-by":"serverpro"},"public_net":{"ipv4":{"ip":"203.0.113.10"}}},"action":{"id":7,"status":"running"}}`)
 	input := CreateServerInput{Name: "prod-01", Location: "fsn1", Size: "cpx22", Image: "ubuntu-24.04"}
 	server, action, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateServer(context.Background(), input, 99, "#cloud-config")
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -89,7 +89,8 @@ run_as_target 'printf "%s|%s|%s|%s|%s" "$USER" "$LOGNAME" "$HOME" "$PWD" "${LEAK
 func TestUserHomeCommandSurvivesExpiredRootPassword(t *testing.T) {
 	binDir, logPath := expiredRootBin(t)
 	home := t.TempDir()
-	cmd := exec.Command("sh", "-c", userHomeCommand("deploy", `printf '%s|%s' "$USER" "$HOME"`))
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(userHomeCommand("deploy", `printf '%s|%s' "$USER" "$HOME"`))
 	cmd.Env = []string{"PATH=" + binDir + ":/usr/bin:/bin", "CALL_LOG=" + logPath, "FAKE_HOME=" + home}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -123,7 +124,8 @@ func TestHerdrCheckReportsLegacyMiseInstall(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(miseDir, "mise"), []byte(mise), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("bash", "-c", "set -euo pipefail; "+herdrCheckCommand())
+	cmd := exec.Command("bash", "-s")
+	cmd.Stdin = strings.NewReader("set -euo pipefail; " + herdrCheckCommand())
 	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 	out, err := cmd.CombinedOutput()
 	if err == nil {

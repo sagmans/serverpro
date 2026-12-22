@@ -20,36 +20,47 @@ func TestRenderHardeningAndTailscale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"PermitRootLogin no", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "ChallengeResponseAuthentication no", "X11Forwarding no", "AllowAgentForwarding no", "AllowTcpForwarding no", "PermitTunnel no", "PermitOpen none", "ufw default deny incoming", "tailscale up", "/root/.serverpro-tailscale-authkey", "--hostname 'prod-01'", "--ssh", "groups: sudo", "lock_passwd: true"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("cloud-init missing %q\n%s", want, out)
-		}
-	}
-	for _, want := range []string{"grep -Eq '^[[:space:]]*#?[[:space:]]*PermitRootLogin[[:space:]]+' /etc/ssh/sshd_config", "sed -i -E 's/^[[:space:]]*#?[[:space:]]*PermitRootLogin[[:space:]]+.*/PermitRootLogin no/' /etc/ssh/sshd_config", "printf 'PermitRootLogin no\\n' > \"$tmp\""} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("cloud-init should normalize main sshd_config with %q\n%s", want, out)
-		}
-	}
+	assertContainsAll(t, out,
+		"PermitRootLogin no", "PasswordAuthentication no", "KbdInteractiveAuthentication no",
+		"ChallengeResponseAuthentication no", "X11Forwarding no", "AllowAgentForwarding no",
+		"AllowTcpForwarding no", "PermitTunnel no", "PermitOpen none", "ufw default deny incoming",
+		"tailscale up", "/root/.serverpro-tailscale-authkey", "--hostname 'prod-01'",
+		"--ssh", "groups: sudo", "lock_passwd: true",
+		"grep -Eq '^[[:space:]]*#?[[:space:]]*PermitRootLogin[[:space:]]+' /etc/ssh/sshd_config",
+		"sed -i -E 's/^[[:space:]]*#?[[:space:]]*PermitRootLogin[[:space:]]+.*/PermitRootLogin no/' /etc/ssh/sshd_config",
+		"printf 'PermitRootLogin no\\n' > \"$tmp\"",
+	)
 	if !strings.Contains(out, "trap cleanup EXIT") {
 		t.Fatalf("cloud-init should clean bootstrap secrets with an EXIT trap\n%s", out)
 	}
-	if strings.Contains(out, "&& rm -f") {
-		t.Fatalf("cloud-init cleanup must not depend on tailscale success\n%s", out)
-	}
-	if strings.Contains(out, "[ sh, -c") {
-		t.Fatalf("cloud-init should avoid fragile flow-style shell commands\n%s", out)
-	}
-	// User data is readable from the provider metadata service, so it must
-	// carry no password or password hash; the password is set over SSH.
-	for _, removed := range []string{"hashed_passwd", "lock_passwd: false", "chpasswd", "\n    passwd: ", "$6$", "$y$"} {
-		if strings.Contains(out, removed) {
-			t.Fatalf("cloud-init should not render %q\n%s", removed, out)
-		}
-	}
+	assertExcludesAll(t, out, "&& rm -f", "[ sh, -c", "hashed_passwd", "lock_passwd: false", "chpasswd", "\n    passwd: ", "$6$", "$y$", "hetzner-secret-token", "tailscale-api-token", "cf-token")
 	bootstrapGrant := "  - path: " + BootstrapSudoersPath + "\n    permissions: '0440'\n    content: |\n      Defaults:deploy verifypw=any\n      deploy ALL=(ALL) NOPASSWD:ALL\n"
 	if !strings.Contains(out, bootstrapGrant) || strings.Count(out, "NOPASSWD") != 1 {
 		t.Fatalf("cloud-init should grant first-boot sudo only through %s\n%s", BootstrapSudoersPath, out)
 	}
+	assertUnattendedUpgradesDropin(t, out)
+}
+
+func assertContainsAll(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(out, want) {
+			t.Fatalf("cloud-init missing %q\n%s", want, out)
+		}
+	}
+}
+
+func assertExcludesAll(t *testing.T, out string, forbidden ...string) {
+	t.Helper()
+	for _, item := range forbidden {
+		if strings.Contains(out, item) {
+			t.Fatalf("cloud-init unexpectedly contains %q\n%s", item, out)
+		}
+	}
+}
+
+func assertUnattendedUpgradesDropin(t *testing.T, out string) {
+	t.Helper()
 	var parsed struct {
 		WriteFiles []struct {
 			Path    string `yaml:"path"`
@@ -69,11 +80,6 @@ func TestRenderHardeningAndTailscale(t *testing.T) {
 	}
 	if unattended != UnattendedUpgradesConfig() || !strings.Contains(unattended, "Remove-Unused-Kernel-Packages \"true\";") {
 		t.Fatalf("unattended-upgrades drop-in = %q, want %q", unattended, UnattendedUpgradesConfig())
-	}
-	for _, secret := range []string{"hetzner-secret-token", "tailscale-api-token", "cf-token"} {
-		if strings.Contains(out, secret) {
-			t.Fatalf("cloud-init leaked %q", secret)
-		}
 	}
 }
 
@@ -145,7 +151,8 @@ func TestRenderPreflightsPackageCandidatesBeforeCloudInitInstall(t *testing.T) {
 // apt-daily often holds the lists lock: the refresh must use the host-wide
 // wait verbatim (indentation must survive YAML) and precede the candidate
 // preflight, while upgrade and install keep the shared dpkg-lock budget.
-func TestRenderRefreshesPackageListsThroughListsLockWait(t *testing.T) {
+func renderFirstRunCmdScript(t *testing.T) string {
+	t.Helper()
 	cfg := config.Example("prod")
 	out, err := Render(Input{Config: cfg, TailscaleAuthKey: "tskey-auth-oneoff"})
 	if err != nil {
@@ -161,6 +168,11 @@ func TestRenderRefreshesPackageListsThroughListsLockWait(t *testing.T) {
 	if !ok {
 		t.Fatalf("first runcmd is not a shell script: %#v", document.RunCmd[0])
 	}
+	return script
+}
+
+func TestRenderRefreshesPackageListsThroughListsLockWait(t *testing.T) {
+	script := renderFirstRunCmdScript(t)
 	refresh := strings.Index(script, hostplatform.APTUpdateShellFunction()+"apt_update\n")
 	candidates := strings.Index(script, "\nverify_package_candidates\n")
 	if refresh < 0 || candidates < 0 || refresh > candidates {
@@ -180,21 +192,7 @@ func TestRenderRefreshesPackageListsThroughListsLockWait(t *testing.T) {
 }
 
 func TestRenderedPackageCandidateFloorExecutableMatrix(t *testing.T) {
-	cfg := config.Example("prod")
-	out, err := Render(Input{Config: cfg, TailscaleAuthKey: "tskey-auth-oneoff"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document struct {
-		RunCmd []any `yaml:"runcmd"`
-	}
-	if err := yaml.Unmarshal([]byte(out), &document); err != nil {
-		t.Fatal(err)
-	}
-	bootstrapScript, ok := document.RunCmd[0].(string)
-	if !ok {
-		t.Fatalf("first runcmd is not a shell script: %#v", document.RunCmd[0])
-	}
+	bootstrapScript := renderFirstRunCmdScript(t)
 	for _, tc := range []struct {
 		name, installedState, installedVersion, candidate string
 		wantOK                                            bool
@@ -322,39 +320,28 @@ func TestRenderedTailscaleInstallerRejectsUnsupportedArchitecture(t *testing.T) 
 	}
 }
 
-func TestRenderedTailscaleInstallerExecutableMatrix(t *testing.T) {
-	cfg := config.Example("prod")
-	out, err := Render(Input{Config: cfg, TailscaleAuthKey: "tskey-auth-oneoff"})
-	if err != nil {
+type tailscaleInstallerCase struct {
+	name         string
+	machine      string
+	archiveArch  string
+	checksum     string
+	checksumFail bool
+}
+
+func setupTailscaleInstallerFixtures(t *testing.T, dir, installer string) (binDir, scriptPath, installLog, systemctlLog, defaultsPath string) {
+	t.Helper()
+	scriptPath = filepath.Join(dir, "install.sh")
+	if err := os.WriteFile(scriptPath, []byte(installer), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	installer := extractTailscaleInstaller(t, out)
-	cases := []struct {
-		name         string
-		machine      string
-		archiveArch  string
-		checksum     string
-		checksumFail bool
-	}{
-		{name: "amd64", machine: "x86_64", archiveArch: "amd64", checksum: tailscaleAMD64SHA256},
-		{name: "arm64", machine: "aarch64", archiveArch: "arm64", checksum: tailscaleARM64SHA256},
-		{name: "checksum-mismatch", machine: "x86_64", archiveArch: "amd64", checksum: tailscaleAMD64SHA256, checksumFail: true},
+	binDir = filepath.Join(dir, "bin")
+	if err := os.Mkdir(binDir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			scriptPath := filepath.Join(dir, "install.sh")
-			if err := os.WriteFile(scriptPath, []byte(installer), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			binDir := filepath.Join(dir, "bin")
-			if err := os.Mkdir(binDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			writeCloudInitFakeCommand(t, binDir, "uname", "printf '%s\\n' \"$TEST_MACHINE\"\n")
-			writeCloudInitFakeCommand(t, binDir, "curl", "for arg; do output=$arg; done\nprintf archive > \"$output\"\n")
-			writeCloudInitFakeCommand(t, binDir, "sha256sum", "grep -F \"$EXPECTED_CHECKSUM\" checksums >/dev/null\n[ \"$CHECKSUM_FAIL\" = 0 ]\n")
-			writeCloudInitFakeCommand(t, binDir, "tar", `directory=
+	writeCloudInitFakeCommand(t, binDir, "uname", "printf '%s\\n' \"$TEST_MACHINE\"\n")
+	writeCloudInitFakeCommand(t, binDir, "curl", "for arg; do output=$arg; done\nprintf archive > \"$output\"\n")
+	writeCloudInitFakeCommand(t, binDir, "sha256sum", "grep -F \"$EXPECTED_CHECKSUM\" checksums >/dev/null\n[ \"$CHECKSUM_FAIL\" = 0 ]\n")
+	writeCloudInitFakeCommand(t, binDir, "tar", `directory=
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --directory ]; then
     shift
@@ -367,19 +354,71 @@ touch "$directory/$TEST_ROOT/tailscale" "$directory/$TEST_ROOT/tailscaled"
 touch "$directory/$TEST_ROOT/systemd/tailscaled.service" "$directory/$TEST_ROOT/systemd/tailscaled.defaults"
 touch "$directory/$TEST_ROOT/systemd/tailscale-online.target" "$directory/$TEST_ROOT/systemd/tailscale-wait-online.service"
 `)
-			writeCloudInitFakeCommand(t, binDir, "install", "printf '%s\\n' \"$*\" >> \"$INSTALL_LOG\"\n")
-			writeCloudInitFakeCommand(t, binDir, "systemctl", "printf '%s\\n' \"$*\" >> \"$SYSTEMCTL_LOG\"\n")
-			installLog := filepath.Join(dir, "install.log")
-			systemctlLog := filepath.Join(dir, "systemctl.log")
-			defaultsPath := filepath.Join(dir, "tailscaled.defaults")
-			if err := os.WriteFile(defaultsPath, nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
+	writeCloudInitFakeCommand(t, binDir, "install", "printf '%s\\n' \"$*\" >> \"$INSTALL_LOG\"\n")
+	writeCloudInitFakeCommand(t, binDir, "systemctl", "printf '%s\\n' \"$*\" >> \"$SYSTEMCTL_LOG\"\n")
+	installLog = filepath.Join(dir, "install.log")
+	systemctlLog = filepath.Join(dir, "systemctl.log")
+	defaultsPath = filepath.Join(dir, "tailscaled.defaults")
+	if err := os.WriteFile(defaultsPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return binDir, scriptPath, installLog, systemctlLog, defaultsPath
+}
+
+func assertTailscaleInstallerCaseResult(t *testing.T, tc tailscaleInstallerCase, installLog, systemctlLog string, output []byte, err error) {
+	t.Helper()
+	if tc.checksumFail {
+		if err == nil {
+			t.Fatalf("checksum mismatch accepted: output=%s", output)
+		}
+		if _, statErr := os.Stat(installLog); !os.IsNotExist(statErr) {
+			t.Fatalf("checksum mismatch reached install: %v", statErr)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("approved %s artifact rejected: %v output=%s", tc.archiveArch, err, output)
+	}
+	installData, err := os.ReadFile(installLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/usr/bin/tailscale", "/usr/sbin/tailscaled", "/etc/systemd/system/tailscaled.service"} {
+		if !strings.Contains(string(installData), want) {
+			t.Fatalf("approved %s path missing %q: %s", tc.archiveArch, want, installData)
+		}
+	}
+	serviceData, err := os.ReadFile(systemctlLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(serviceData), "enable --now tailscaled") {
+		t.Fatalf("approved %s path did not start tailscaled: %s", tc.archiveArch, serviceData)
+	}
+}
+
+func TestRenderedTailscaleInstallerExecutableMatrix(t *testing.T) {
+	cfg := config.Example("prod")
+	out, err := Render(Input{Config: cfg, TailscaleAuthKey: "tskey-auth-oneoff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer := extractTailscaleInstaller(t, out)
+	cases := []tailscaleInstallerCase{
+		{name: "amd64", machine: "x86_64", archiveArch: "amd64", checksum: tailscaleAMD64SHA256},
+		{name: "arm64", machine: "aarch64", archiveArch: "arm64", checksum: tailscaleARM64SHA256},
+		{name: "checksum-mismatch", machine: "x86_64", archiveArch: "amd64", checksum: tailscaleAMD64SHA256, checksumFail: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			binDir, scriptPath, installLog, systemctlLog, defaultsPath := setupTailscaleInstallerFixtures(t, dir, installer)
 			checksumFail := "0"
 			if tc.checksumFail {
 				checksumFail = "1"
 			}
-			cmd := exec.Command("sh", "-c", `. "$1"; install_tailscale`, "test", scriptPath)
+			cmd := exec.Command("sh", "-s", "--", scriptPath)
+			cmd.Stdin = strings.NewReader(`. "$1"; install_tailscale`)
 			cmd.Env = append(os.Environ(),
 				"SERVERPRO_TAILSCALE_SOURCE_ONLY=1",
 				"SERVERPRO_TAILSCALE_DEFAULTS_PATH="+defaultsPath,
@@ -392,35 +431,8 @@ touch "$directory/$TEST_ROOT/systemd/tailscale-online.target" "$directory/$TEST_
 				"INSTALL_LOG="+installLog,
 				"SYSTEMCTL_LOG="+systemctlLog,
 			)
-			output, err := cmd.CombinedOutput()
-			if tc.checksumFail {
-				if err == nil {
-					t.Fatalf("checksum mismatch accepted: output=%s", output)
-				}
-				if _, statErr := os.Stat(installLog); !os.IsNotExist(statErr) {
-					t.Fatalf("checksum mismatch reached install: %v", statErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("approved %s artifact rejected: %v output=%s", tc.archiveArch, err, output)
-			}
-			installData, err := os.ReadFile(installLog)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, want := range []string{"/usr/bin/tailscale", "/usr/sbin/tailscaled", "/etc/systemd/system/tailscaled.service"} {
-				if !strings.Contains(string(installData), want) {
-					t.Fatalf("approved %s path missing %q: %s", tc.archiveArch, want, installData)
-				}
-			}
-			serviceData, err := os.ReadFile(systemctlLog)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(serviceData), "enable --now tailscaled") {
-				t.Fatalf("approved %s path did not start tailscaled: %s", tc.archiveArch, serviceData)
-			}
+			output, runErr := cmd.CombinedOutput()
+			assertTailscaleInstallerCaseResult(t, tc, installLog, systemctlLog, output, runErr)
 		})
 	}
 }

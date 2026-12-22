@@ -48,32 +48,24 @@ func TestDeleteDeviceSkipsEmptyID(t *testing.T) {
 	}
 }
 
-func TestWaitDeviceMatchesOnlineTaggedHost(t *testing.T) {
+func assertWaitTaggedHostMatches(t *testing.T, deviceJSON string) {
+	t.Helper()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"devices":[{"id":"d1","name":"prod-01.tail.ts.net","hostname":"prod-01","addresses":["100.64.0.1"],"tags":["tag:serverpro-server"],"online":true}]}`))
+		_, _ = w.Write([]byte(deviceJSON))
 	}))
 	defer ts.Close()
 	dev, err := NewWithHTTP("token", "-", ts.URL, ts.Client()).WaitDevice(context.Background(), mesh.DeviceQuery{Hostname: "prod-01", Tags: []string{"tag:serverpro-server"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dev.ID != "d1" {
-		t.Fatalf("bad device: %+v", dev)
+	if err != nil || dev.ID != "d1" {
+		t.Fatalf("device=%+v err=%v", dev, err)
 	}
 }
 
+func TestWaitDeviceMatchesOnlineTaggedHost(t *testing.T) {
+	assertWaitTaggedHostMatches(t, `{"devices":[{"id":"d1","name":"prod-01.tail.ts.net","hostname":"prod-01","addresses":["100.64.0.1"],"tags":["tag:serverpro-server"],"online":true}]}`)
+}
+
 func TestWaitDeviceMatchesConnectedToControlTaggedHost(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"devices":[{"id":"d1","name":"prod-01.tail.ts.net","hostname":"prod-01","addresses":["100.64.0.1"],"tags":["tag:serverpro-server"],"connectedToControl":true}]}`))
-	}))
-	defer ts.Close()
-	dev, err := NewWithHTTP("token", "-", ts.URL, ts.Client()).WaitDevice(context.Background(), mesh.DeviceQuery{Hostname: "prod-01", Tags: []string{"tag:serverpro-server"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dev.ID != "d1" {
-		t.Fatalf("bad device: %+v", dev)
-	}
+	assertWaitTaggedHostMatches(t, `{"devices":[{"id":"d1","name":"prod-01.tail.ts.net","hostname":"prod-01","addresses":["100.64.0.1"],"tags":["tag:serverpro-server"],"connectedToControl":true}]}`)
 }
 
 func TestWaitDeviceRetriesTransientAPIErrorWithoutSleeping(t *testing.T) {

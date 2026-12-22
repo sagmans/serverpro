@@ -21,6 +21,27 @@ func writePassingPolicyValidation(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(passingPolicyValidationBody))
 }
 
+func newEnsurePolicyServer(t *testing.T, handlerErr *testhttp.HandlerErrorRecorder, etag, validateBody string, policyPosts *int) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /tailnet/-/acl":
+			if etag != "" {
+				w.Header().Set("ETag", etag)
+			}
+			_, _ = w.Write([]byte(`{"ssh":[]}`))
+		case "POST /tailnet/-/acl/validate":
+			_, _ = w.Write([]byte(validateBody))
+		case "POST /tailnet/-/acl":
+			*policyPosts++
+		default:
+			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
 func TestEnsureServerproPolicyAddsTagOwnerAndSSHRule(t *testing.T) {
 	var validated, posted map[string]any
 	requests := []string{}
@@ -90,19 +111,7 @@ func TestEnsureServerproPolicyRejectsMutationWithoutETag(t *testing.T) {
 	policyPosts := 0
 	handlerErr := testhttp.NewHandlerErrorRecorder(t)
 	defer handlerErr.Check()
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.Path {
-		case "GET /tailnet/-/acl":
-			_, _ = w.Write([]byte(`{"ssh":[]}`))
-		case "POST /tailnet/-/acl/validate":
-			writePassingPolicyValidation(w)
-		case "POST /tailnet/-/acl":
-			policyPosts++
-		default:
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer ts.Close()
+	ts := newEnsurePolicyServer(t, handlerErr, "", passingPolicyValidationBody, &policyPosts)
 
 	_, err := NewWithHTTP("token", "-", ts.URL, ts.Client()).EnsureServerproPolicy(context.Background(), []string{"tag:serverpro-prod"}, []string{"tag:serverpro-prod"}, "deploy", "check-or-disabled", "", "check")
 	if !errors.Is(err, ErrPolicyETagMissing) || policyPosts != 0 {

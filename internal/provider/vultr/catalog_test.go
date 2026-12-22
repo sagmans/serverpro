@@ -29,87 +29,49 @@ func TestListCatalogReadsRegionsPlansAndOS(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
+	assertVultrClientCatalog(t, ts, handlerErr, true)
+}
 
+func assertVultrClientCatalog(t *testing.T, ts *httptest.Server, handlerErr *testhttp.HandlerErrorRecorder, checkRegion bool) {
+	t.Helper()
 	catalog, err := NewWithHTTP("token", ts.URL, ts.Client()).Catalog(context.Background())
 	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Regions) != 1 || catalog.Regions[0].ID != "ewr" {
+	if len(catalog.Plans) != 1 || catalog.Plans[0].ID != "vc2-1c-2gb" || len(catalog.OS) != 1 || catalog.OS[0].ID != 1743 {
+		t.Fatalf("bad catalog: %+v", catalog)
+	}
+	if checkRegion && (len(catalog.Regions) != 1 || catalog.Regions[0].ID != "ewr") {
 		t.Fatalf("bad regions: %+v", catalog.Regions)
 	}
-	if len(catalog.Plans) != 1 || catalog.Plans[0].ID != "vc2-1c-2gb" {
-		t.Fatalf("bad plans: %+v", catalog.Plans)
+}
+
+func assertVultrGPUPlan(t *testing.T, planJSON string, wantGPU int) {
+	t.Helper()
+	ts := testhttp.NewJSONActionServer(t, http.MethodGet, "/plans", "", nil, http.StatusOK, planJSON)
+	plans, err := NewWithHTTP("token", ts.URL, ts.Client()).Plans(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(catalog.OS) != 1 || catalog.OS[0].ID != 1743 {
-		t.Fatalf("bad os: %+v", catalog.OS)
+	if len(plans) != 1 || plans[0].GPUCount != wantGPU {
+		t.Fatalf("bad plans: %+v, want gpu_count=%d", plans, wantGPU)
 	}
 }
 
 func TestPlansAcceptsStringGPUCount(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/plans" {
-			handlerErr.Record(w, "unexpected path %s", r.URL.Path)
-			return
-		}
-		// Vultr has returned gpu_count as a JSON string, so catalog reads must tolerate it.
-		_, _ = w.Write([]byte(`{"plans":[{"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_count":1,"bandwidth":2048,"monthly_cost":5.0,"type":"vc2","locations":["ewr"],"gpu_count":"1"}],"meta":{"links":{"next":"","prev":""}}}`))
-	}))
-	defer ts.Close()
-
-	plans, err := NewWithHTTP("token", ts.URL, ts.Client()).Plans(context.Background())
-	handlerErr.Check()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plans) != 1 || plans[0].GPUCount != 1 {
-		t.Fatalf("bad plans: %+v", plans)
-	}
+	// Vultr has returned gpu_count as a JSON string, so catalog reads must tolerate it.
+	assertVultrGPUPlan(t, `{"plans":[{"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_count":1,"bandwidth":2048,"monthly_cost":5.0,"type":"vc2","locations":["ewr"],"gpu_count":"1"}],"meta":{"links":{"next":"","prev":""}}}`, 1)
 }
 
 func TestPlansAcceptsFractionalStringGPUCount(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/plans" {
-			handlerErr.Record(w, "unexpected path %s", r.URL.Path)
-			return
-		}
-		// Vultr shared GPU plans can report fractional GPU allocations like "1/8".
-		_, _ = w.Write([]byte(`{"plans":[{"id":"vcg-a16-2c-2gb-1t","vcpu_count":2,"ram":2048,"disk":25,"disk_count":1,"bandwidth":1024,"monthly_cost":10.0,"type":"vcg","locations":["ewr"],"gpu_count":"1/8"}],"meta":{"links":{"next":"","prev":""}}}`))
-	}))
-	defer ts.Close()
-
-	plans, err := NewWithHTTP("token", ts.URL, ts.Client()).Plans(context.Background())
-	handlerErr.Check()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plans) != 1 || plans[0].GPUCount != 0 {
-		t.Fatalf("bad plans: %+v", plans)
-	}
+	// Vultr shared GPU plans can report fractional GPU allocations like "1/8".
+	assertVultrGPUPlan(t, `{"plans":[{"id":"vcg-a16-2c-2gb-1t","vcpu_count":2,"ram":2048,"disk":25,"disk_count":1,"bandwidth":1024,"monthly_cost":10.0,"type":"vcg","locations":["ewr"],"gpu_count":"1/8"}],"meta":{"links":{"next":"","prev":""}}}`, 0)
 }
 
 func TestPlansAcceptsWholeRatioStringGPUCount(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/plans" {
-			handlerErr.Record(w, "unexpected path %s", r.URL.Path)
-			return
-		}
-		// Whole ratios should keep whole GPU counts instead of being treated as fractional shares.
-		_, _ = w.Write([]byte(`{"plans":[{"id":"vcg-a16-2c-2gb-1t","vcpu_count":2,"ram":2048,"disk":25,"disk_count":1,"bandwidth":1024,"monthly_cost":10.0,"type":"vcg","locations":["ewr"],"gpu_count":"2/1"}],"meta":{"links":{"next":"","prev":""}}}`))
-	}))
-	defer ts.Close()
-
-	plans, err := NewWithHTTP("token", ts.URL, ts.Client()).Plans(context.Background())
-	handlerErr.Check()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plans) != 1 || plans[0].GPUCount != 2 {
-		t.Fatalf("bad plans: %+v", plans)
-	}
+	// Whole ratios should keep whole GPU counts instead of being treated as fractional shares.
+	assertVultrGPUPlan(t, `{"plans":[{"id":"vcg-a16-2c-2gb-1t","vcpu_count":2,"ram":2048,"disk":25,"disk_count":1,"bandwidth":1024,"monthly_cost":10.0,"type":"vcg","locations":["ewr"],"gpu_count":"2/1"}],"meta":{"links":{"next":"","prev":""}}}`, 2)
 }
 
 func TestParseRatioInt(t *testing.T) {
@@ -163,15 +125,7 @@ func TestListCatalogReadsPaginatedResponses(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-
-	catalog, err := NewWithHTTP("token", ts.URL, ts.Client()).Catalog(context.Background())
-	handlerErr.Check()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Plans) != 1 || len(catalog.OS) != 1 {
-		t.Fatalf("bad catalog: %+v", catalog)
-	}
+	assertVultrClientCatalog(t, ts, handlerErr, false)
 }
 
 func TestListCatalogRejectsRepeatedCursor(t *testing.T) {

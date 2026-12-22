@@ -10,6 +10,7 @@ import (
 
 	"github.com/sagmans/serverpro/internal/compute"
 	"github.com/sagmans/serverpro/internal/testhttp"
+	"github.com/sagmans/serverpro/internal/testutil"
 )
 
 func TestClientCatalogReadsRegionsSizesAndImages(t *testing.T) {
@@ -39,21 +40,21 @@ func TestClientCatalogReadsRegionsSizesAndImages(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
+	assertDigitalOceanClientCatalog(t, ts, handlerErr)
+}
 
+func assertDigitalOceanClientCatalog(t *testing.T, ts *httptest.Server, handlerErr *testhttp.HandlerErrorRecorder) {
+	t.Helper()
 	catalog, err := NewWithHTTP("token", ts.URL, ts.Client()).Catalog(context.Background())
 	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Regions) != 1 || catalog.Regions[0].Slug != "nyc3" {
-		t.Fatalf("bad regions: %+v", catalog.Regions)
-	}
-	if len(catalog.Sizes) != 1 || catalog.Sizes[0].Slug != "s-1vcpu-1gb" {
-		t.Fatalf("bad sizes: %+v", catalog.Sizes)
-	}
-	if len(catalog.Images) != 1 || catalog.Images[0].Slug != "ubuntu-24-04-x64" {
-		t.Fatalf("bad images: %+v", catalog.Images)
-	}
+	testutil.AssertCatalogEntry(t, compute.Catalog{
+		Locations: []compute.Location{{Name: catalog.Regions[0].Slug}},
+		Sizes:     []compute.Size{{Name: catalog.Sizes[0].Slug}},
+		Images:    []compute.Image{{Name: catalog.Images[0].Slug}},
+	}, nil, testutil.CatalogExpectation{Location: "nyc3", Size: "s-1vcpu-1gb", Image: "ubuntu-24-04-x64"})
 }
 
 func TestClientCatalogReadsPaginatedResponses(t *testing.T) {
@@ -79,15 +80,7 @@ func TestClientCatalogReadsPaginatedResponses(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-
-	catalog, err := NewWithHTTP("token", ts.URL, ts.Client()).Catalog(context.Background())
-	handlerErr.Check()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Sizes) != 1 || len(catalog.Images) != 1 {
-		t.Fatalf("bad catalog: %+v", catalog)
-	}
+	assertDigitalOceanClientCatalog(t, ts, handlerErr)
 }
 
 func TestClientCatalogRejectsRepeatedPage(t *testing.T) {
@@ -152,18 +145,7 @@ func TestComputeProviderCatalogMapsAvailableDropletOptions(t *testing.T) {
 
 	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
 	catalog, diagnostics := provider.Catalog(context.Background(), compute.CatalogQuery{Account: compute.Account{Token: "token"}, Location: "nyc3"})
-	if !diagnostics.Passed() {
-		t.Fatalf("catalog diagnostics failed: %v", diagnostics.Err())
-	}
-	if len(catalog.Locations) != 1 || catalog.Locations[0].Name != "nyc3" {
-		t.Fatalf("bad locations: %+v", catalog.Locations)
-	}
-	if len(catalog.Sizes) != 1 || catalog.Sizes[0].Name != "s-1vcpu-1gb" {
-		t.Fatalf("bad sizes: %+v", catalog.Sizes)
-	}
-	if len(catalog.Images) != 1 || catalog.Images[0].Name != "ubuntu-24-04-x64" {
-		t.Fatalf("bad images: %+v", catalog.Images)
-	}
+	testutil.AssertCatalogEntry(t, catalog, diagnostics, testutil.CatalogExpectation{Location: "nyc3", Size: "s-1vcpu-1gb", Image: "ubuntu-24-04-x64"})
 }
 
 func TestComputeProviderDoctorRedactsToken(t *testing.T) {

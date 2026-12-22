@@ -2,9 +2,7 @@ package hetzner
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/sagmans/serverpro/internal/testhttp"
@@ -12,23 +10,10 @@ import (
 
 func TestCreateServerDisablesPublicIPv6(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/servers" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"server":{"id":42,"name":"prod-web","public_net":{"ipv4":{"ip":"192.0.2.10"}}},"action":{"id":77}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/servers", "", &got, http.StatusOK, `{"server":{"id":42,"name":"prod-web","public_net":{"ipv4":{"ip":"192.0.2.10"}}},"action":{"id":77}}`)
 
 	input := CreateServerInput{Name: "prod-web", Location: "fsn1", Size: "cpx22", Image: "ubuntu-24.04"}
 	srv, actionID, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateServer(context.Background(), input, 99, "#cloud-config")
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,22 +31,9 @@ func TestCreateServerDisablesPublicIPv6(t *testing.T) {
 
 func TestCreateFirewallSendsEmptyRulesAndLabels(t *testing.T) {
 	var got map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/firewalls" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			handlerErr.Record(w, "decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"firewall":{"id":99,"name":"prod-fw","labels":{"project":"prod"}}}`))
-	}))
-	defer ts.Close()
+	ts := testhttp.NewJSONActionServer(t, http.MethodPost, "/firewalls", "", &got, http.StatusOK, `{"firewall":{"id":99,"name":"prod-fw","labels":{"project":"prod"}}}`)
 
 	fw, err := NewWithHTTP("token", ts.URL, ts.Client()).CreateFirewall(context.Background(), "prod-fw", map[string]string{"project": "prod"})
-	handlerErr.Check()
 	if err != nil {
 		t.Fatal(err)
 	}

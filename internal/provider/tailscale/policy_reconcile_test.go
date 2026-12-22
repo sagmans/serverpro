@@ -63,20 +63,36 @@ func TestPlanServerproPolicyReconcileUsesRegisteredAndLiveEvidence(t *testing.T)
 	}
 }
 
-func TestApplyServerproPolicyReconcilePreservesTagsReferencedByRetainedOwners(t *testing.T) {
+func runReconcilePolicyApply(t *testing.T, policyBody string, protected []string, validateStatus int, validateFn func(w http.ResponseWriter, body map[string]any)) (ServerproPolicyReconcilePlan, map[string]any, int, int, error) {
+	t.Helper()
 	var posted map[string]any
+	validationPosts := 0
+	policyPosts := 0
 	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /tailnet/-/devices":
 			_, _ = w.Write([]byte(`{"devices":[]}`))
 		case "GET /tailnet/-/acl":
 			w.Header().Set("ETag", `"policy-v1"`)
-			_, _ = w.Write([]byte(reconcileOwnerDependencyPolicyFixture))
+			_, _ = w.Write([]byte(policyBody))
 		case "POST /tailnet/-/acl/validate":
-			writePassingPolicyValidation(w)
+			validationPosts++
+			if validateStatus != 0 {
+				http.Error(w, "invalid policy", validateStatus)
+				return
+			}
+			var validated map[string]any
+			if err := decodeHuJSONBody(r.Body, &validated); err != nil {
+				handlerErr.Record(w, "decode validation policy: %v", err)
+			}
+			if validateFn != nil {
+				validateFn(w, validated)
+			} else {
+				writePassingPolicyValidation(w)
+			}
 		case "POST /tailnet/-/acl":
+			policyPosts++
 			if err := decodeHuJSONBody(r.Body, &posted); err != nil {
 				handlerErr.Record(w, "decode policy: %v", err)
 			}
@@ -85,17 +101,24 @@ func TestApplyServerproPolicyReconcilePreservesTagsReferencedByRetainedOwners(t 
 		}
 	}))
 	defer ts.Close()
-
 	client := NewWithHTTP("token", "-", ts.URL, ts.Client())
-	plan, err := client.PlanServerproPolicyReconcile(context.Background(), []string{"tag:serverpro-active"})
+	plan, err := client.PlanServerproPolicyReconcile(context.Background(), protected)
+	if err != nil {
+		handlerErr.Check()
+		return plan, posted, validationPosts, policyPosts, err
+	}
+	err = client.ApplyServerproPolicyReconcile(context.Background(), protected, plan)
+	handlerErr.Check()
+	return plan, posted, validationPosts, policyPosts, err
+}
+
+func TestApplyServerproPolicyReconcilePreservesTagsReferencedByRetainedOwners(t *testing.T) {
+	plan, posted, _, _, err := runReconcilePolicyApply(t, reconcileOwnerDependencyPolicyFixture, []string{"tag:serverpro-active"}, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(plan.TagOwners, ",") != "tag:serverpro-stale" || len(plan.SSHRules) != 1 || plan.SSHRules[0].Dst[0] != "tag:serverpro-stale" {
 		t.Fatalf("plan=%+v", plan)
-	}
-	if err := client.ApplyServerproPolicyReconcile(context.Background(), []string{"tag:serverpro-active"}, plan); err != nil {
-		t.Fatal(err)
 	}
 	owners := posted["tagOwners"].(map[string]any)
 	if owners["tag:serverpro-active"] == nil || owners["tag:serverpro-automation"] == nil || owners["tag:serverpro-stale"] != nil {
@@ -196,41 +219,16 @@ func TestApplyServerproPolicyReconcileRejectsChangedPlan(t *testing.T) {
 
 func TestApplyServerproPolicyReconcileRewritesMixedDestinations(t *testing.T) {
 	policy := `{"tagOwners":{"tag:serverpro-stale":["autogroup:admin"],"tag:serverpro-used":["autogroup:admin"]},"ssh":[{"action":"check","src":["autogroup:admin"],"dst":["tag:serverpro-stale","tag:serverpro-used"],"users":["deploy"],"checkPeriod":"12h","acceptEnv":["GIT_*"],"future":{"enabled":true}}]}`
-	var validated, posted map[string]any
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.Path {
-		case "GET /tailnet/-/devices":
-			_, _ = w.Write([]byte(`{"devices":[]}`))
-		case "GET /tailnet/-/acl":
-			w.Header().Set("ETag", `"policy-v1"`)
-			_, _ = w.Write([]byte(policy))
-		case "POST /tailnet/-/acl/validate":
-			if err := decodeHuJSONBody(r.Body, &validated); err != nil {
-				handlerErr.Record(w, "decode validation policy: %v", err)
-			}
-			writePassingPolicyValidation(w)
-		case "POST /tailnet/-/acl":
-			if err := decodeHuJSONBody(r.Body, &posted); err != nil {
-				handlerErr.Record(w, "decode policy: %v", err)
-			}
-		default:
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer ts.Close()
-
-	client := NewWithHTTP("token", "-", ts.URL, ts.Client())
-	approved, err := client.PlanServerproPolicyReconcile(context.Background(), []string{"tag:serverpro-used"})
+	var validated map[string]any
+	approved, posted, _, _, err := runReconcilePolicyApply(t, policy, []string{"tag:serverpro-used"}, 0, func(w http.ResponseWriter, body map[string]any) {
+		validated = body
+		writePassingPolicyValidation(w)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(approved.SSHRules) != 1 || strings.Join(approved.SSHRules[0].Dst, ",") != "tag:serverpro-stale" {
 		t.Fatalf("approved=%+v", approved)
-	}
-	if err := client.ApplyServerproPolicyReconcile(context.Background(), []string{"tag:serverpro-used"}, approved); err != nil {
-		t.Fatal(err)
 	}
 	owners := posted["tagOwners"].(map[string]any)
 	if owners["tag:serverpro-stale"] != nil || owners["tag:serverpro-used"] == nil {
@@ -253,34 +251,7 @@ func TestApplyServerproPolicyReconcileRewritesMixedDestinations(t *testing.T) {
 
 func TestApplyServerproPolicyReconcileDoesNotPublishInvalidRewrite(t *testing.T) {
 	const policy = `{"tagOwners":{"tag:serverpro-stale":["autogroup:admin"],"tag:serverpro-used":["autogroup:admin"]},"ssh":[{"action":"check","src":["autogroup:admin"],"dst":["tag:serverpro-stale","tag:serverpro-used"],"users":["deploy"]}]}`
-	validationPosts := 0
-	policyPosts := 0
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.Path {
-		case "GET /tailnet/-/devices":
-			_, _ = w.Write([]byte(`{"devices":[]}`))
-		case "GET /tailnet/-/acl":
-			w.Header().Set("ETag", `"policy-v1"`)
-			_, _ = w.Write([]byte(policy))
-		case "POST /tailnet/-/acl/validate":
-			validationPosts++
-			http.Error(w, "invalid policy", http.StatusUnprocessableEntity)
-		case "POST /tailnet/-/acl":
-			policyPosts++
-		default:
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer ts.Close()
-
-	client := NewWithHTTP("token", "-", ts.URL, ts.Client())
-	approved, err := client.PlanServerproPolicyReconcile(context.Background(), []string{"tag:serverpro-used"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = client.ApplyServerproPolicyReconcile(context.Background(), []string{"tag:serverpro-used"}, approved)
+	_, _, validationPosts, policyPosts, err := runReconcilePolicyApply(t, policy, []string{"tag:serverpro-used"}, http.StatusUnprocessableEntity, nil)
 	if err == nil || validationPosts != 1 || policyPosts != 0 {
 		t.Fatalf("err=%v validationPosts=%d policyPosts=%d", err, validationPosts, policyPosts)
 	}

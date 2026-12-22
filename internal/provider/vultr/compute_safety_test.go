@@ -10,13 +10,27 @@ import (
 
 	"github.com/sagmans/serverpro/internal/compute"
 	"github.com/sagmans/serverpro/internal/testhttp"
+	"github.com/sagmans/serverpro/internal/testutil"
 )
+
+func runVultrDeleteTest(t *testing.T, handler func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder), instanceID string) compute.Diagnostics {
+	t.Helper()
+	handlerErr := testhttp.NewHandlerErrorRecorder(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler(w, r, handlerErr)
+	}))
+	defer srv.Close()
+	diagnostics := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) }).Delete(context.Background(), compute.DeleteServerRequest{
+		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
+		Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", ID: instanceID, Name: "prod-web", Namespace: "prod", Server: "web", ProviderState: map[string]string{"firewall_group_id": "fw-9"}},
+	})
+	handlerErr.Check()
+	return diagnostics
+}
 
 func TestComputeProviderDeleteCleansFirewallGroupWithoutInstanceID(t *testing.T) {
 	deletedFirewall := false
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runVultrDeleteTest(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/firewalls/fw-9":
 			_, _ = w.Write([]byte(`{"firewall_group":{"id":"fw-9","description":"prod-web-deny-public"}}`))
@@ -26,23 +40,14 @@ func TestComputeProviderDeleteCleansFirewallGroupWithoutInstanceID(t *testing.T)
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
-		Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", Name: "prod-web", Namespace: "prod", Server: "web", ProviderState: map[string]string{"firewall_group_id": "fw-9"}},
-	})
+	}, "")
 	if !diagnostics.Passed() || !deletedFirewall {
 		t.Fatalf("diagnostics=%v deletedFirewall=%t", diagnostics.Err(), deletedFirewall)
 	}
 }
 
 func TestComputeProviderDeleteIgnoresMissingFirewallGroup(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runVultrDeleteTest(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/instances/abc-123":
 			_, _ = w.Write([]byte(`{"instance":{"id":"abc-123","label":"prod-web","main_ip":"203.0.113.10","status":"active","power_status":"running","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
@@ -53,14 +58,7 @@ func TestComputeProviderDeleteIgnoresMissingFirewallGroup(t *testing.T) {
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
-		Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", ID: "abc-123", Name: "prod-web", Namespace: "prod", Server: "web", ProviderState: map[string]string{"firewall_group_id": "fw-9"}},
-	})
+	}, "abc-123")
 	if !diagnostics.Passed() {
 		t.Fatalf("diagnostics=%v", diagnostics.Err())
 	}
@@ -68,9 +66,7 @@ func TestComputeProviderDeleteIgnoresMissingFirewallGroup(t *testing.T) {
 
 func TestComputeProviderDeleteContinuesAfterInstanceAlreadyDeleted(t *testing.T) {
 	deletedFirewall := false
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runVultrDeleteTest(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/instances/abc-123":
 			http.NotFound(w, r)
@@ -82,14 +78,7 @@ func TestComputeProviderDeleteContinuesAfterInstanceAlreadyDeleted(t *testing.T)
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
-		Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", ID: "abc-123", Name: "prod-web", Namespace: "prod", Server: "web", ProviderState: map[string]string{"firewall_group_id": "fw-9"}},
-	})
+	}, "abc-123")
 	if !diagnostics.Passed() || !deletedFirewall {
 		t.Fatalf("diagnostics=%v deletedFirewall=%t", diagnostics.Err(), deletedFirewall)
 	}
@@ -97,9 +86,7 @@ func TestComputeProviderDeleteContinuesAfterInstanceAlreadyDeleted(t *testing.T)
 
 func TestComputeProviderDeleteRejectsOwnershipMismatch(t *testing.T) {
 	deleteCalled := false
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runVultrDeleteTest(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/instances/abc-123":
 			_, _ = w.Write([]byte(`{"instance":{"id":"abc-123","label":"other-web","tags":["managed-by:serverpro","serverpro.namespace:other","serverpro.server:web"]}}`))
@@ -108,24 +95,13 @@ func TestComputeProviderDeleteRejectsOwnershipMismatch(t *testing.T) {
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
-		Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", ID: "abc-123", Name: "prod-web", Namespace: "prod", Server: "web"},
-	})
-	if diagnostics.Passed() || diagnostics.Err() == nil || !strings.Contains(diagnostics.Err().Error(), "ownership mismatch") || deleteCalled {
-		t.Fatalf("diagnostics=%v deleteCalled=%t", diagnostics.Err(), deleteCalled)
-	}
+	}, "abc-123")
+	testutil.AssertActionRejected(t, diagnostics, "ownership mismatch", deleteCalled)
 }
 
 func TestComputeProviderDeleteRejectsMismatchedFirewallGroup(t *testing.T) {
 	firewallDeleteCalled := false
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	diagnostics := runVultrDeleteTest(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/instances/abc-123":
 			_, _ = w.Write([]byte(`{"instance":{"id":"abc-123","label":"prod-web","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
@@ -139,24 +115,13 @@ func TestComputeProviderDeleteRejectsMismatchedFirewallGroup(t *testing.T) {
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	diagnostics := provider.Delete(context.Background(), compute.DeleteServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
-		Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", ID: "abc-123", Name: "prod-web", Namespace: "prod", Server: "web", ProviderState: map[string]string{"firewall_group_id": "fw-9"}},
-	})
-	if diagnostics.Passed() || diagnostics.Err() == nil || !strings.Contains(diagnostics.Err().Error(), "ownership") || firewallDeleteCalled {
-		t.Fatalf("diagnostics=%v firewallDeleteCalled=%t", diagnostics.Err(), firewallDeleteCalled)
-	}
+	}, "abc-123")
+	testutil.AssertActionRejected(t, diagnostics, "ownership", firewallDeleteCalled)
 }
 
 func TestComputeProviderPowerRejectsOwnershipMismatch(t *testing.T) {
 	actionCalled := false
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testhttp.NewRecordedServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/instances/abc-123":
 			_, _ = w.Write([]byte(`{"instance":{"id":"abc-123","label":"prod-web","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:api"]}}`))
@@ -165,62 +130,45 @@ func TestComputeProviderPowerRejectsOwnershipMismatch(t *testing.T) {
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	_, diagnostics := provider.Power(context.Background(), compute.PowerRequest{
+	})
+	_, diagnostics := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) }).Power(context.Background(), compute.PowerRequest{
 		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
 		Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", ID: "abc-123", Name: "prod-web", Namespace: "prod", Server: "web"},
 		Action:  compute.PowerStart,
 	})
-	if diagnostics.Passed() || diagnostics.Err() == nil || !strings.Contains(diagnostics.Err().Error(), "ownership mismatch") || actionCalled {
-		t.Fatalf("diagnostics=%v actionCalled=%t", diagnostics.Err(), actionCalled)
-	}
+	testutil.AssertActionRejected(t, diagnostics, "ownership mismatch", actionCalled)
 }
 
 func TestComputeProviderPowerUsesNativeActions(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		action compute.PowerAction
-		path   string
-	}{
-		{name: "start", action: compute.PowerStart, path: "/instances/abc-123/start"},
-		{name: "stop", action: compute.PowerStop, path: "/instances/abc-123/halt"},
-		{name: "restart", action: compute.PowerRestart, path: "/instances/abc-123/reboot"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			handlerErr := testhttp.NewHandlerErrorRecorder(t)
-			defer handlerErr.Check()
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	for _, test := range testutil.StandardPowerActionCases("/instances/abc-123/start", "/instances/abc-123/halt", "/instances/abc-123/reboot") {
+		t.Run(test.Name, func(t *testing.T) {
+			srv := testhttp.NewRecordedServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 				switch {
-				case r.Method == http.MethodPost && r.URL.Path == test.path:
+				case r.Method == http.MethodPost && r.URL.Path == test.Path:
 					w.WriteHeader(http.StatusNoContent)
 				case r.Method == http.MethodGet && r.URL.Path == "/instances/abc-123":
 					_, _ = w.Write([]byte(`{"instance":{"id":"abc-123","label":"prod-web","main_ip":"203.0.113.10","status":"active","power_status":"running","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}}`))
 				default:
 					handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
 				}
-			}))
-			defer srv.Close()
-
-			provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-			status, diagnostics := provider.Power(context.Background(), compute.PowerRequest{
-				Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
-				Record:  compute.ServerRecord{Provider: "vultr", Account: "prod", ID: "abc-123", Name: "prod-web", Namespace: "prod", Server: "web"},
-				Action:  test.action,
 			})
-			if !diagnostics.Passed() || status.Power != "running" {
-				t.Fatalf("diagnostics=%v status=%+v", diagnostics.Err(), status)
-			}
+			testutil.AssertPowerSuccess(t, NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) }), "prod", compute.ServerRecord{Provider: "vultr", Account: "prod", ID: "abc-123", Name: "prod-web", Namespace: "prod", Server: "web"}, test.Action, "running")
 		})
 	}
 }
 
 func TestComputeProviderCreateReconcilesInstanceByLabelOnCreateError(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newVultrInstanceFailureServer(t, `{"instances":[{"id":"abc-123","label":"prod-web","main_ip":"203.0.113.10","status":"active","power_status":"running","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}],"meta":{"links":{"next":"","prev":""}}}`, "echoed error")
+	record, diagnostics := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) }).Create(context.Background(), compute.CreateServerRequest{
+		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
+		Intent:  compute.ServerIntent{Namespace: "prod", Server: "web", Name: "prod-web", Location: "ewr", Size: "vc2-1c-2gb", Image: "1743", Labels: map[string]string{"managed-by": "serverpro", "serverpro.namespace": "prod", "serverpro.server": "web"}},
+	})
+	testutil.AssertCheckpointFailedCreate(t, record, diagnostics, "abc-123", "fw-9")
+}
+
+func newVultrInstanceFailureServer(t *testing.T, labelResponse, serverErrorBody string) *httptest.Server {
+	t.Helper()
+	return testhttp.NewRecordedServer(t, func(w http.ResponseWriter, r *http.Request, handlerErr *testhttp.HandlerErrorRecorder) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/firewalls":
 			_, _ = w.Write([]byte(`{"firewall_group":{"id":"fw-9","description":"prod-web-deny-public"}}`))
@@ -229,50 +177,21 @@ func TestComputeProviderCreateReconcilesInstanceByLabelOnCreateError(t *testing.
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/firewalls/fw-9/rules"):
 			_, _ = w.Write([]byte(`{"firewall_rule":{"id":1,"action":"accept","ip_type":"v4","protocol":"udp","port":"41641","subnet":"0.0.0.0","subnet_size":0}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/instances":
-			http.Error(w, "server create response lost", http.StatusBadGateway)
+			http.Error(w, serverErrorBody, http.StatusBadGateway)
 		case r.Method == http.MethodGet && r.URL.Path == "/instances" && r.URL.Query().Get("label") == "prod-web":
-			_, _ = w.Write([]byte(`{"instances":[{"id":"abc-123","label":"prod-web","main_ip":"203.0.113.10","status":"active","power_status":"running","tags":["managed-by:serverpro","serverpro.namespace:prod","serverpro.server:web"]}],"meta":{"links":{"next":"","prev":""}}}`))
+			_, _ = w.Write([]byte(labelResponse))
 		default:
 			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.String())
 		}
-	}))
-	defer srv.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
-	record, diagnostics := provider.Create(context.Background(), compute.CreateServerRequest{
-		Account: compute.Account{Name: "prod", Provider: "vultr", Token: "token"},
-		Intent:  compute.ServerIntent{Namespace: "prod", Server: "web", Name: "prod-web", Location: "ewr", Size: "vc2-1c-2gb", Image: "1743", Labels: map[string]string{"managed-by": "serverpro", "serverpro.namespace": "prod", "serverpro.server": "web"}},
 	})
-	policyID, ok := compute.ManagedResourceID(record.ManagedResources, compute.ManagedResourceAccessPolicy)
-	if diagnostics.Passed() || record.ID != "abc-123" || !ok || policyID != "fw-9" || len(record.ProviderState) != 0 {
-		t.Fatalf("record=%+v diagnostics=%v", record, diagnostics.Err())
-	}
 }
 
 func TestComputeProviderCreateRedactsBootstrapDataFromServerErrors(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	defer handlerErr.Check()
 	const authKey = "tskey-auth-sensitive"
 	const passwordHash = "$6$rounds=100000$abcdefghijklmnop$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	bootstrapData := "#cloud-config\n" + authKey + "\nhashed_passwd: " + passwordHash + "\n"
 	encodedBootstrapData := base64.StdEncoding.EncodeToString([]byte(bootstrapData))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/firewalls":
-			_, _ = w.Write([]byte(`{"firewall_group":{"id":"fw-9","description":"prod-web-deny-public"}}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/firewalls/fw-9/rules":
-			_, _ = w.Write([]byte(`{"firewall_rules":[],"meta":{"links":{"next":"","prev":""}}}`))
-		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/firewalls/fw-9/rules"):
-			_, _ = w.Write([]byte(`{"firewall_rule":{"id":1,"action":"accept","ip_type":"v4","protocol":"udp","port":"41641","subnet":"0.0.0.0","subnet_size":0}}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/instances":
-			http.Error(w, "echoed user_data "+bootstrapData, http.StatusBadGateway)
-		case r.Method == http.MethodGet && r.URL.Path == "/instances" && r.URL.Query().Get("label") == "prod-web":
-			_, _ = w.Write([]byte(`{"instances":[],"meta":{"links":{"next":"","prev":""}}}`))
-		default:
-			handlerErr.Record(w, "unexpected request %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer srv.Close()
+	srv := newVultrInstanceFailureServer(t, `{"instances":[],"meta":{"links":{"next":"","prev":""}}}`, "echoed user_data "+bootstrapData)
 
 	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, srv.URL, srv.Client()) })
 	_, diagnostics := provider.Create(context.Background(), compute.CreateServerRequest{
@@ -280,8 +199,5 @@ func TestComputeProviderCreateRedactsBootstrapDataFromServerErrors(t *testing.T)
 		Intent:        compute.ServerIntent{Namespace: "prod", Server: "web", Name: "prod-web", Location: "ewr", Size: "vc2-1c-2gb", Image: "1743"},
 		BootstrapData: bootstrapData,
 	})
-	message := diagnostics.Err().Error()
-	if diagnostics.Passed() || strings.Contains(message, authKey) || strings.Contains(message, passwordHash) || strings.Contains(message, bootstrapData) || strings.Contains(message, encodedBootstrapData) {
-		t.Fatalf("bootstrap secrets leaked in diagnostics: %v", diagnostics.Err())
-	}
+	testutil.AssertBootstrapRedaction(t, diagnostics, authKey, passwordHash, bootstrapData, encodedBootstrapData)
 }

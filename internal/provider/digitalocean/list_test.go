@@ -10,7 +10,14 @@ import (
 	"github.com/sagmans/serverpro/internal/compute"
 	"github.com/sagmans/serverpro/internal/ownership"
 	"github.com/sagmans/serverpro/internal/testhttp"
+	"github.com/sagmans/serverpro/internal/testutil"
 )
+
+func runListWithFirewalls(t *testing.T, dropletsJSON, firewallsJSON string) ([]compute.ServerRecord, compute.Diagnostics) {
+	t.Helper()
+	ts := testhttp.NewTwoRouteGetServer(t, "/droplets", dropletsJSON, "/firewalls", firewallsJSON)
+	return NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) }).List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
+}
 
 func TestListDropletsMapsTags(t *testing.T) {
 	targetTag := firewallTargetTag("demo", "web")
@@ -58,109 +65,46 @@ func TestListDropletsMapsTags(t *testing.T) {
 	}
 }
 
-func TestListRecoversBoundedLegacyAccessPolicy(t *testing.T) {
-	const targetDroplet = `{"id":99,"name":"demo-web","tags":["managed-by:serverpro","serverpro-namespace:demo","serverpro-server:web"]}`
-	const legacyFirewall = `{"id":"fw-9","name":"demo-web-deny-public","tags":["managed-by:serverpro","serverpro-namespace:demo","serverpro-server:web"]}`
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/droplets":
-			_, _ = w.Write([]byte(`{"droplets":[` + targetDroplet + `],"links":{}}`))
-		case "/firewalls":
-			_, _ = w.Write([]byte(`{"firewalls":[` + legacyFirewall + `],"links":{}}`))
-		default:
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer ts.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
-	records, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
-	handlerErr.Check()
-	if err := diagnostics.Err(); err != nil {
-		t.Fatal(err)
-	}
-	policyID, found := compute.ManagedResourceID(records[0].ManagedResources, compute.ManagedResourceAccessPolicy)
-	if !found || policyID != "fw-9" {
-		t.Fatalf("legacy access policy not recovered: %+v", records[0])
-	}
-}
-
-func TestListRejectsLegacyAccessPolicyWithUnrelatedMatch(t *testing.T) {
+func TestListLegacyAndIncompleteAccessPolicyRecovery(t *testing.T) {
 	const targetDroplet = `{"id":99,"name":"demo-web","tags":["managed-by:serverpro","serverpro-namespace:demo","serverpro-server:web"]}`
 	const unrelatedDroplet = `{"id":100,"name":"other-api","tags":["managed-by:serverpro","serverpro-namespace:other","serverpro-server:api"]}`
 	const legacyFirewall = `{"id":"fw-9","name":"demo-web-deny-public","tags":["managed-by:serverpro","serverpro-namespace:demo","serverpro-server:web"]}`
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/droplets":
-			_, _ = w.Write([]byte(`{"droplets":[` + targetDroplet + `,` + unrelatedDroplet + `],"links":{}}`))
-		case "/firewalls":
-			_, _ = w.Write([]byte(`{"firewalls":[` + legacyFirewall + `],"links":{}}`))
-		default:
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer ts.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
-	_, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
-	handlerErr.Check()
-	if err := diagnostics.Err(); err == nil || !strings.Contains(err.Error(), "unrelated live droplet") {
-		t.Fatalf("diagnostics=%v", err)
-	}
-}
-
-func TestListRejectsIncompleteManagedAccessPolicyRecovery(t *testing.T) {
 	targetTag := firewallTargetTag("demo", "web")
-	for _, test := range []struct {
+
+	t.Run("recovers bounded legacy policy", func(t *testing.T) {
+		records, diagnostics := runListWithFirewalls(t, `{"droplets":[`+targetDroplet+`],"links":{}}`, `{"firewalls":[`+legacyFirewall+`],"links":{}}`)
+		if err := diagnostics.Err(); err != nil {
+			t.Fatal(err)
+		}
+		policyID, found := compute.ManagedResourceID(records[0].ManagedResources, compute.ManagedResourceAccessPolicy)
+		if !found || policyID != "fw-9" {
+			t.Fatalf("legacy access policy not recovered: %+v", records[0])
+		}
+	})
+
+	for _, tc := range []struct {
 		name      string
+		droplets  string
 		firewalls string
 		want      string
 	}{
-		{name: "missing", firewalls: `{"firewalls":[],"links":{}}`, want: "not found"},
-		{name: "ambiguous", firewalls: `{"firewalls":[{"id":"fw-9","name":"demo-web-deny-public","tags":["` + targetTag + `"]},{"id":"fw-10","name":"demo-web-deny-public","tags":["` + targetTag + `"]}],"links":{}}`, want: "ambiguous"},
-		{name: "missing id", firewalls: `{"firewalls":[{"name":"demo-web-deny-public","tags":["` + targetTag + `"]}],"links":{}}`, want: "id missing"},
-		{name: "foreign direct droplet", firewalls: `{"firewalls":[{"id":"fw-9","name":"demo-web-deny-public","tags":["` + targetTag + `"],"droplet_ids":[987654]}],"links":{}}`, want: "not found"},
+		{name: "unrelated match", droplets: `{"droplets":[` + targetDroplet + `,` + unrelatedDroplet + `],"links":{}}`, firewalls: `{"firewalls":[` + legacyFirewall + `],"links":{}}`, want: "unrelated live droplet"},
+		{name: "missing", droplets: `{"droplets":[` + targetDroplet + `],"links":{}}`, firewalls: `{"firewalls":[],"links":{}}`, want: "not found"},
+		{name: "ambiguous", droplets: `{"droplets":[` + targetDroplet + `],"links":{}}`, firewalls: `{"firewalls":[{"id":"fw-9","name":"demo-web-deny-public","tags":["` + targetTag + `"]},{"id":"fw-10","name":"demo-web-deny-public","tags":["` + targetTag + `"]}],"links":{}}`, want: "ambiguous"},
+		{name: "missing id", droplets: `{"droplets":[` + targetDroplet + `],"links":{}}`, firewalls: `{"firewalls":[{"name":"demo-web-deny-public","tags":["` + targetTag + `"]}],"links":{}}`, want: "id missing"},
+		{name: "foreign direct droplet", droplets: `{"droplets":[` + targetDroplet + `],"links":{}}`, firewalls: `{"firewalls":[{"id":"fw-9","name":"demo-web-deny-public","tags":["` + targetTag + `"],"droplet_ids":[987654]}],"links":{}}`, want: "not found"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			handlerErr := testhttp.NewHandlerErrorRecorder(t)
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/droplets":
-					_, _ = w.Write([]byte(`{"droplets":[{"id":99,"name":"demo-web","tags":["managed-by:serverpro","serverpro-namespace:demo","serverpro-server:web"]}],"links":{}}`))
-				case "/firewalls":
-					_, _ = w.Write([]byte(test.firewalls))
-				default:
-					handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-				}
-			}))
-			defer ts.Close()
-
-			provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
-			_, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
-			handlerErr.Check()
-			if err := diagnostics.Err(); err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("diagnostics=%v", err)
+		t.Run(tc.name, func(t *testing.T) {
+			_, diagnostics := runListWithFirewalls(t, tc.droplets, tc.firewalls)
+			if err := diagnostics.Err(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("diagnostics=%v, want %q", err, tc.want)
 			}
 		})
 	}
 }
 
 func TestListSkipsAccessPolicyInventoryWithoutManagedServers(t *testing.T) {
-	handlerErr := testhttp.NewHandlerErrorRecorder(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/droplets" {
-			handlerErr.Record(w, "unexpected %s %s", r.Method, r.URL.Path)
-			return
-		}
-		_, _ = w.Write([]byte(`{"droplets":[{"id":99,"name":"manual","tags":[]}],"links":{}}`))
-	}))
-	defer ts.Close()
-
-	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
-	records, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: "token"}})
-	handlerErr.Check()
+	records, diagnostics := runListWithFirewalls(t, `{"droplets":[{"id":99,"name":"manual","tags":[]}],"links":{}}`, "")
 	if err := diagnostics.Err(); err != nil || len(records) != 1 || len(records[0].ManagedResources) != 0 {
 		t.Fatalf("records=%+v diagnostics=%v", records, err)
 	}
@@ -168,18 +112,8 @@ func TestListSkipsAccessPolicyInventoryWithoutManagedServers(t *testing.T) {
 
 func TestListRedactsAccessPolicyInventoryFailure(t *testing.T) {
 	secret := "access-policy-list-secret"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/droplets" {
-			_, _ = w.Write([]byte(`{"droplets":[{"id":99,"name":"demo-web","tags":["managed-by:serverpro","serverpro-namespace:demo","serverpro-server:web"]}],"links":{}}`))
-			return
-		}
-		http.Error(w, secret, http.StatusForbidden)
-	}))
-	defer ts.Close()
-
+	ts := testhttp.NewPathOrErrorServer(t, "/droplets", `{"droplets":[{"id":99,"name":"demo-web","tags":["managed-by:serverpro","serverpro-namespace:demo","serverpro-server:web"]}],"links":{}}`, http.StatusForbidden, secret)
 	provider := NewComputeProvider(func(token string) Client { return NewWithHTTP(token, ts.URL, ts.Client()) })
 	_, diagnostics := provider.List(context.Background(), compute.ListServersQuery{Account: compute.Account{Token: secret}})
-	if err := diagnostics.Err(); err == nil || !strings.Contains(err.Error(), "provider access policy list failed") || strings.Contains(err.Error(), secret) {
-		t.Fatalf("diagnostics=%v", err)
-	}
+	testutil.AssertRedactedErrorMessage(t, diagnostics, secret, "provider access policy list failed")
 }
