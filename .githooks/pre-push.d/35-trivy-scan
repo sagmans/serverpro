@@ -1,0 +1,53 @@
+#!/bin/sh
+# Runs a fail-closed Trivy filesystem scan (vuln, secret, misconfig) on each
+# unique pushed tip commit under a bounded timeout using that tip's own
+# tracked scanner script via at_sha.
+set -eu
+# shellcheck source=.githooks/lib/helpers.sh
+. "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
+# shellcheck source=scripts/clean-git-env.sh
+. "$(dirname -- "$0")/../../scripts/clean-git-env.sh"
+
+TRIVY_SCAN_TIMEOUT_SECONDS=180
+SCANNER_PATH='scripts/trivy-scan.sh'
+
+# Validate the scanner exists as a non-empty regular tracked file at the tip
+# before executing it under the watchdog timeout.
+# shellcheck disable=SC2329  # invoked via at_sha
+run_trivy_scan() {
+	scan_sha=$1
+	scan_short=$2
+	entry=$(git ls-tree -z "$scan_sha" -- "$SCANNER_PATH") || return 1
+	case "$entry" in
+	100644\ * | 100755\ *) ;;
+	*)
+		echo >&2 "pre-push: $SCANNER_PATH must be a tracked regular file at $scan_short; refusing to push unscanned"
+		return 1
+		;;
+	esac
+	if [ "$(git cat-file -s "$scan_sha:$SCANNER_PATH")" -eq 0 ]; then
+		echo >&2 "pre-push: $SCANNER_PATH is empty at $scan_short; refusing to push unscanned"
+		return 1
+	fi
+	run_step "trivy scan @ $scan_short" "$TRIVY_SCAN_TIMEOUT_SECONDS" \
+		bash "$SCANNER_PATH" commit "$scan_sha"
+}
+
+# Fail closed on malformed ref lines or unreadable commit ranges before looping.
+pushed_shas <"${HOOK_STDIN_FILE:?}" >/dev/null || exit 1
+tips=''
+while read -r _lr local_sha _rr _rs; do
+	[ -n "$local_sha" ] || continue
+	is_null_oid "$local_sha" && continue
+	tip=$(git rev-parse --verify "${local_sha}^{commit}") || exit 1
+	case " $tips " in
+	*" $tip "*) continue ;;
+	esac
+	tips="$tips $tip"
+done <"${HOOK_STDIN_FILE:?}"
+
+for tip in $tips; do
+	short_sha=$(printf '%.12s' "$tip")
+	echo "pre-push: trivy scan @ $tip" >&2
+	at_sha "$tip" run_trivy_scan "$tip" "$short_sha" || exit 1
+done

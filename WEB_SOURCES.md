@@ -401,6 +401,21 @@ gate. golangci-lint `v2.15.0` is an immutable stable release; govulncheck
 and support
 the Go 1.27.5 project toolchain.
 
+### Local security scanner: Trivy
+
+```text
+https://github.com/aquasecurity/trivy/releases/tag/v0.76.2
+https://github.com/aquasecurity/trivy/releases/tag/v0.77.0
+https://trivy.dev/
+```
+
+Use: fail-closed pre-push filesystem scanning (`vuln`, `secret`, `misconfig`)
+via `scripts/trivy-scan.sh`. Reviewed 2026-12-23: minimum floor `0.76.2`
+(published 2026-11-05; fixes `golang.org/x/net` CVE-2026-78661 and
+CVE-2026-97045, `go-jose`, and eMudhra intermediate CA distrust); local
+verified release `0.77.0` (published 2026-12-01, passing the seven-day age
+gate).
+
 ### Hetzner Cloud API
 
 ```text

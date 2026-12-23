@@ -45,8 +45,8 @@ or push.
 | --- | --- | --- |
 | `prepare-commit-msg` | adds `Signed-off-by` | none |
 | `commit-msg` | subject, blank line, body; `Signed-off-by` present | none |
-| `pre-commit` / `pre-merge-commit` (staged, seconds) | gitleaks on the staged change | gofmt, `go vet`, fast golangci-lint on changed code, pinned shell/Python format+lint (`shellcheck`, `shfmt`, `ruff`), secret scan, debug-print grep |
-| `pre-push` (each pushed commit) | `Signed-off-by`, verified signature, gitleaks on new commits | `make check`, `make test-full-chain-e2e`, full-range secret scan, native smoke on macOS only |
+| `pre-commit` / `pre-merge-commit` (staged, seconds) | gitleaks, markdownlint-cli2, yamllint, taplo | gofmt, `go vet`, fast golangci-lint on changed code, pinned shell/Python format+lint (`shellcheck`, `shfmt`, `ruff`, `pyright`, `bandit`), secret scan, debug-print grep |
+| `pre-push` (each pushed commit) | `Signed-off-by`, verified signature, convention, gitleaks, actionlint, zizmor, osv-scanner, semgrep, bandit, lizard, jscpd | `make check`, `make test-full-chain-e2e`, full-range secret scan, `trivy` filesystem scan (`vuln,secret,misconfig`), native smoke on macOS only |
 
 - **Generic files are copies.** `.githooks/{pre-commit,pre-merge-commit,prepare-commit-msg,commit-msg,pre-push}`,
   `.githooks/lib/` and `scripts/setup-hooks` come unedited from the shared
@@ -120,8 +120,9 @@ runs that package once plus the shell assertions. Standalone unit, integration,
 race, and cover targets support focused development. Build-tagged full-chain
 journeys run through `make test-full-chain-e2e` as a separate pre-push step.
 The gate rejects aggregate coverage below 81.8% and any 0%-covered function.
-`make check` also runs `make build`, `make lint`, `make lint-shell`, and
-`make lint-python`. `make lint` enforces every `gosec` rule at low severity
+`make check` also runs `make verify-mod` (`go mod verify`), `make build`,
+`make lint`, `make lint-shell`, and `make lint-python`. `make lint` enforces
+every `gosec` rule at low severity
 and confidence with zero repo-wide exclusions (only `_test.go` scopes out
 `G204`/`G302`/`G304`/`G306` harness patterns; `G101` stays enabled in tests),
 plus `bidichk`, `bodyclose`, `durationcheck`, `gomoddirectives`, `nilnesserr`,

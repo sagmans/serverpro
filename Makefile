@@ -27,12 +27,12 @@ COVERAGE_PROFILE := coverage.out
 MIN_COVERAGE := 81.8
 HARNESS_ENV_SENTINEL := serverpro-no-token-sentinel
 
-.PHONY: python-policy ci check fmt fmt-check tidy-check test test-unit test-go-check test-harness test-smoke test-integration test-e2e test-full-chain-e2e test-release test-release-shell test-dogfood-readonly test-dogfood-live test-dogfood-live-selftest vet build bin dogfood-no-token link-bin lint lint-shell lint-python vuln race cover install-tools hooks install-hooks lint-fast gen-bootstrap-wrapper
+.PHONY: python-policy ci check fmt fmt-check tidy-check verify-mod test test-unit test-go-check test-harness test-smoke test-integration test-e2e test-full-chain-e2e test-release test-release-shell test-dogfood-readonly test-dogfood-live test-dogfood-live-selftest vet build bin dogfood-no-token link-bin lint lint-shell lint-python vuln race cover install-tools hooks install-hooks lint-fast gen-bootstrap-wrapper
 .SILENT: fmt fmt-check link-bin
 
 ci: check
 
-check: python-policy fmt-check tidy-check build test-go-check test-harness test-smoke test-e2e test-release-shell test-dogfood-live-selftest vet lint lint-shell lint-python vuln
+check: python-policy fmt-check tidy-check verify-mod build test-go-check test-harness test-smoke test-e2e test-release-shell test-dogfood-live-selftest vet lint lint-shell lint-python vuln
 
 python-policy:
 	bash scripts/check-python-runtime.sh
@@ -45,6 +45,10 @@ fmt-check:
 
 tidy-check:
 	$(GO) mod tidy -diff
+
+# Verify downloaded module archives match go.sum hashes before builds and tests run.
+verify-mod:
+	$(GO) mod verify
 
 test: test-unit
 
