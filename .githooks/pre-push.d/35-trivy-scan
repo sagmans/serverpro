@@ -8,7 +8,9 @@ set -eu
 # shellcheck source=scripts/clean-git-env.sh
 . "$(dirname -- "$0")/../../scripts/clean-git-env.sh"
 
-TRIVY_SCAN_TIMEOUT_SECONDS=180
+# Paired with TRIVY_TIMEOUT='180s' in scripts/trivy-scan.sh: 60s headroom lets
+# pre-scan git work finish and Trivy emit its own timeout error before kill.
+TRIVY_SCAN_TIMEOUT_SECONDS=240
 SCANNER_PATH='scripts/trivy-scan.sh'
 
 # Validate the scanner exists as a non-empty regular tracked file at the tip
@@ -17,7 +19,7 @@ SCANNER_PATH='scripts/trivy-scan.sh'
 run_trivy_scan() {
 	scan_sha=$1
 	scan_short=$2
-	entry=$(git ls-tree -z "$scan_sha" -- "$SCANNER_PATH") || return 1
+	entry=$(git ls-tree "$scan_sha" -- "$SCANNER_PATH") || return 1
 	case "$entry" in
 	100644\ * | 100755\ *) ;;
 	*)
@@ -25,7 +27,8 @@ run_trivy_scan() {
 		return 1
 		;;
 	esac
-	if [ "$(git cat-file -s "$scan_sha:$SCANNER_PATH")" -eq 0 ]; then
+	size=$(git cat-file -s "$scan_sha:$SCANNER_PATH") || return 1
+	if [ "$size" -eq 0 ]; then
 		echo >&2 "pre-push: $SCANNER_PATH is empty at $scan_short; refusing to push unscanned"
 		return 1
 	fi

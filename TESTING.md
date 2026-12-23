@@ -27,13 +27,15 @@ before it runs the existing suites. Minimal-PATH checks must stop if uv is absen
 | Read-only dogfood | `make test-dogfood-readonly` | Dogfood the actual binary across every no-token command path and local state mutation path. | No |
 | Live dogfood | `make test-dogfood-live` | Use real provider APIs for catalog, provider doctor, discover, and optional selectable create, status, doctor, fix, bootstrap, power, import, identity, and delete scenarios on a throwaway or kept test server; every successful command must emit valid JSON with command-specific status, shape, and identity. | Yes |
 | Live harness self-test | `make test-dogfood-live-selftest` | Unit-test every importable output contract, then prove malformed/invalid-success rejection, fallback-delete evidence, guards, secret transport, and cleanup retention through the shell orchestrator with a fake binary; no tokens or network. | No |
-| Shell & Python lint | `make lint-shell` / `make lint-python` | Run `mise.toml`-pinned `shellcheck -x` and `shfmt -d` on every Git-tracked repo shell script (`*.sh`, `.githooks/*.d/*`; generated `scripts/serverpro-bootstrap-tools.sh` and embedded `internal/bootstraptools/serverpro-bootstrap-tools.sh` run ShellCheck only) and `ruff format --check` + `ruff check` on tracked `*.py` files via `scripts/lint-scripts.sh`. Both fail closed on missing or mismatched tools. | No |
-| Go security & lint | `make verify-mod` / `make lint` / `make vuln` | Verify downloaded module archives match `go.sum`, run pinned `golangci-lint` (`errcheck`, `gosec` at low severity/confidence with zero repo-wide exclusions, `bidichk`, `bodyclose`, `durationcheck`, `gomoddirectives`, `nilnesserr`, strict `nolintlint`, `ineffassign`, `misspell`, `revive`, `staticcheck`, `unused`; `_test.go` scopes out only `G204`/`G302`/`G304`/`G306`), and run `govulncheck ./...`. | No |
-| Pre-push Trivy scan | `bash scripts/trivy-scan.sh commit HEAD` | Export regular tracked files from the target commit into an isolated scratch tree and run `trivy fs` (`vuln,secret,misconfig`, all severities, minimum `0.76.2`, config/ignore/env overrides blocked, tracked Trivy config or ignore files refused). | No |
+| Shell & Python lint | `make lint-shell` / `make lint-python` | Run `mise.toml`-pinned `shellcheck -x` and `shfmt -d` on every Git-tracked repo shell script (`*.sh`, `.githooks/*.d/*`; generated `scripts/serverpro-bootstrap-tools.sh` and embedded `internal/bootstraptools/serverpro-bootstrap-tools.sh` run ShellCheck only) and `ruff format --check`, `ruff check`, `pyright`, and `bandit` on tracked `*.py` files via `scripts/lint-scripts.sh`. Both fail closed on missing or mismatched tools. | No |
+| Go security & lint | `make verify-mod` / `make lint` / `make vuln` | Verify downloaded module archives match `go.sum`, run pinned `golangci-lint` per `.golangci.yml` (all `gosec` rules at low severity/confidence with zero repo-wide exclusions, strict `nolintlint`, additional security linters, and `_test.go`-only harness exclusions), and run `govulncheck ./...`. | No |
+| Pre-push Trivy scan | `bash scripts/trivy-scan.sh commit HEAD` | Export regular tracked files from the target commit into an isolated scratch tree and run `trivy fs` (`vuln,secret,misconfig`, `os,library`, dev deps, all severities, minimum `0.76.2`, all `TRIVY_*` env overrides cleared, config/ignore/policy flags disabled, tracked Trivy config or waiver files refused). | No |
 
 The `pre-push` hook runs `make check` and then `make test-full-chain-e2e` on
-every pushed commit;
-the release workflow runs both again on tags (see `DEVELOPMENT.md`).
+every pushed commit, followed by `30-secret-scan` (every pushed commit),
+`35-trivy-scan` (unique pushed tips), and `40-darwin-smoke` (macOS);
+the release workflow runs `make check` and `make test-full-chain-e2e` again on
+tags (see `DEVELOPMENT.md`).
 `make check` runs the primary non-live gates once; release workflow Go tests
 stay in that consolidated invocation while the shell-only release contract runs
 separately. The build-tagged full-chain journeys stay separate so Go

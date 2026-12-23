@@ -9,7 +9,8 @@ DEVELOPMENT.md is contributor workflow. User docs live in `README.md`,
 - Ubuntu 24.04 LTS (`noble`) amd64/arm64 is the only supported managed-host
   dogfood target.
 - Go 1.27.5 is the supported development, CI, and release toolchain.
-- `mise.toml` owns the exact Go, uv, ShellCheck, shfmt, and Ruff version pins.
+- `mise.toml` owns the exact Go, uv, pyright, bandit, Ruff, ShellCheck, and
+  shfmt version pins.
   In `[tools]`, use one double-quoted `major.minor.patch` value per tool
   so hooks can read pins without loading a checkout's mise configuration.
 - Python checks require mise-managed uv and run with managed Python only.
@@ -46,7 +47,7 @@ or push.
 | `prepare-commit-msg` | adds `Signed-off-by` | none |
 | `commit-msg` | subject, blank line, body; `Signed-off-by` present | none |
 | `pre-commit` / `pre-merge-commit` (staged, seconds) | gitleaks, markdownlint-cli2, yamllint, taplo | gofmt, `go vet`, fast golangci-lint on changed code, pinned shell/Python format+lint (`shellcheck`, `shfmt`, `ruff`, `pyright`, `bandit`), secret scan, debug-print grep |
-| `pre-push` (each pushed commit) | `Signed-off-by`, verified signature, convention, gitleaks, actionlint, zizmor, osv-scanner, semgrep, bandit, lizard, jscpd | `make check`, `make test-full-chain-e2e`, full-range secret scan, `trivy` filesystem scan (`vuln,secret,misconfig`), native smoke on macOS only |
+| `pre-push` (each pushed commit) | `Signed-off-by`, verified signature, convention, gitleaks, actionlint, zizmor, osv-scanner, semgrep, bandit, lizard, jscpd | `make check`, `make test-full-chain-e2e`, full-range secret scan, `trivy` filesystem scan (`vuln,secret,misconfig` on unique pushed tips), native smoke on macOS only |
 
 - **Generic files are copies.** `.githooks/{pre-commit,pre-merge-commit,prepare-commit-msg,commit-msg,pre-push}`,
   `.githooks/lib/` and `scripts/setup-hooks` come unedited from the shared
@@ -121,15 +122,14 @@ race, and cover targets support focused development. Build-tagged full-chain
 journeys run through `make test-full-chain-e2e` as a separate pre-push step.
 The gate rejects aggregate coverage below 81.8% and any 0%-covered function.
 `make check` also runs `make verify-mod` (`go mod verify`), `make build`,
-`make lint`, `make lint-shell`, and `make lint-python`. `make lint` enforces
-every `gosec` rule at low severity
-and confidence with zero repo-wide exclusions (only `_test.go` scopes out
-`G204`/`G302`/`G304`/`G306` harness patterns; `G101` stays enabled in tests),
-plus `bidichk`, `bodyclose`, `durationcheck`, `gomoddirectives`, `nilnesserr`,
-and strict `nolintlint` (`allow-unused`, `require-explanation`,
-`require-specific`). `make lint-shell` and `make lint-python` enforce the exact
-`shellcheck`, `shfmt`, and `ruff` pins in `mise.toml` via
-`scripts/lint-scripts.sh` (install them with `mise install`). Every
+`make lint`, `make lint-shell`, and `make lint-python`. `.golangci.yml` is the
+single source of truth for Go checks: it enforces all `gosec` rules at low
+severity and confidence with zero repo-wide exclusions (scoping only
+test-harness rules out of `_test.go` while keeping `G101` active), strict
+`nolintlint`, and additional Go security linters. `make lint-shell` and
+`make lint-python` enforce the exact `shellcheck`, `shfmt`, `ruff`, `pyright`,
+and `bandit` pins in `mise.toml` via `scripts/lint-scripts.sh` (install them
+with `mise install`). Every
 Git-tracked repo shell script (`*.sh` and `.githooks/*.d/*`, excluding copied
 template hooks; generated `scripts/serverpro-bootstrap-tools.sh` and embedded
 `internal/bootstraptools/serverpro-bootstrap-tools.sh` run ShellCheck only so

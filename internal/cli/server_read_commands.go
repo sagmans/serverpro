@@ -199,7 +199,7 @@ func (a *app) runServerSSH(ctx context.Context, name string) error {
 		row := sshDryRunRow{DryRun: true, Target: target, Command: []string{"tailscale", "ssh", target}}
 		return writeJSON(a.stdout, row)
 	}
-	execCmd := exec.CommandContext(ctx, "tailscale", "ssh", target) //nolint:gosec // G204: fixed tailscale ssh subcommand with managed user@host target and no shell.
+	execCmd := exec.CommandContext(ctx, "tailscale", "ssh", target) //nolint:gosec // G204: fixed tailscale ssh subcommand with configured/prompted user@host target and no shell.
 	execCmd.Stdin = os.Stdin
 	execCmd.Stdout = os.Stdout
 	execCmd.Stderr = os.Stderr

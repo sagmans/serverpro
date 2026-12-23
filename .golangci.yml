@@ -15,7 +15,7 @@ linters:
       - path: _test\.go$
         linters:
           - gosec
-        text: "G204|G302|G304|G306"
+        text: "^(G204|G302|G304|G306):"
   enable:
     - bidichk
     - bodyclose

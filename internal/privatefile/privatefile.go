@@ -344,7 +344,7 @@ func ReadPrivate(path, kind string) ([]byte, error) {
 	if err := EnsurePrivateDir(path, kind); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: ReadPrivate enforces EnsurePrivateDir, O_NOFOLLOW, and 0600 mode checks.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: ReadPrivate enforces EnsurePrivateDir, O_NOFOLLOW, and no group/world access.
 	if err != nil {
 		return nil, err
 	}
