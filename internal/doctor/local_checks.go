@@ -33,8 +33,8 @@ func stateSecretsClean(st state.State, creds credentials.Set) Result {
 
 const (
 	credentialStorageScope = "local"
-	credentialStorageName  = "credential storage"
-	credentialMigrateFix   = "run serverpro auth migrate, then rotate the exposed tokens"
+	credentialStorageName  = "credential storage"                                         //nolint:gosec // G101: doctor check name constant, not a credential.
+	credentialMigrateFix   = "run serverpro auth migrate, then rotate the exposed tokens" //nolint:gosec // G101: doctor remediation hint constant, not a credential.
 )
 
 // credentialStorageResult runs the injected check, or reports that this run

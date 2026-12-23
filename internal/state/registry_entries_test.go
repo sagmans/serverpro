@@ -7,7 +7,7 @@ import (
 
 func TestUpsertFindListAndRemoveRegistryEntry(t *testing.T) {
 	reg := NewRegistry()
-	reg.Upsert(RegistryEntry{Namespace: "prod", Server: "web", StatePath: "/state/prod/web.json", ConfigPath: "/cfg/prod.yaml", CredentialsPath: "/creds/prod.json"})
+	reg.Upsert(RegistryEntry{Namespace: "prod", Server: "web", StatePath: "/state/prod/web.json", ConfigPath: "/cfg/prod.yaml", CredentialsPath: "/creds/prod.json"}) //nolint:gosec // G101: synthetic fixture file path, not a credential.
 	reg.Upsert(RegistryEntry{Namespace: "prod", Server: "api", StatePath: "/state/prod/api.json"})
 	reg.Upsert(RegistryEntry{Namespace: "other", Server: "web", StatePath: "/state/other/web.json"})
 

@@ -106,7 +106,7 @@ func TestLoadRegistryRejectsConflictingCanonicalAndLegacyEntry(t *testing.T) {
 func TestSaveLoadRegistryFile(t *testing.T) {
 	path := stateTestPath(t, "registry.json")
 	reg := NewRegistry()
-	reg.Upsert(RegistryEntry{Namespace: "prod", Server: "web", StatePath: "/state/prod/web.json", ConfigPath: "/cfg/prod.yaml", CredentialsPath: "/creds/prod.json"})
+	reg.Upsert(RegistryEntry{Namespace: "prod", Server: "web", StatePath: "/state/prod/web.json", ConfigPath: "/cfg/prod.yaml", CredentialsPath: "/creds/prod.json"}) //nolint:gosec // G101: synthetic fixture file path, not a credential.
 
 	if err := SaveRegistry(path, reg); err != nil {
 		t.Fatal(err)

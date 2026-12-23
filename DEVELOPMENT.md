@@ -120,9 +120,15 @@ runs that package once plus the shell assertions. Standalone unit, integration,
 race, and cover targets support focused development. Build-tagged full-chain
 journeys run through `make test-full-chain-e2e` as a separate pre-push step.
 The gate rejects aggregate coverage below 81.8% and any 0%-covered function.
-`make check` also runs `make build`, `make lint-shell`, and `make lint-python`,
-which enforce the exact `shellcheck`, `shfmt`, and `ruff` pins in `mise.toml`
-via `scripts/lint-scripts.sh` (install them with `mise install`). Every
+`make check` also runs `make build`, `make lint`, `make lint-shell`, and
+`make lint-python`. `make lint` enforces every `gosec` rule at low severity
+and confidence with zero repo-wide exclusions (only `_test.go` scopes out
+`G204`/`G302`/`G304`/`G306` harness patterns; `G101` stays enabled in tests),
+plus `bidichk`, `bodyclose`, `durationcheck`, `gomoddirectives`, `nilnesserr`,
+and strict `nolintlint` (`allow-unused`, `require-explanation`,
+`require-specific`). `make lint-shell` and `make lint-python` enforce the exact
+`shellcheck`, `shfmt`, and `ruff` pins in `mise.toml` via
+`scripts/lint-scripts.sh` (install them with `mise install`). Every
 Git-tracked repo shell script (`*.sh` and `.githooks/*.d/*`, excluding copied
 template hooks; generated `scripts/serverpro-bootstrap-tools.sh` and embedded
 `internal/bootstraptools/serverpro-bootstrap-tools.sh` run ShellCheck only so

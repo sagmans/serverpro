@@ -15,7 +15,7 @@ const (
 	// restore across concurrent serverpro processes for every store backend.
 	// Racing creators would otherwise each seal files with a different key,
 	// or a loser would mistake the winner's fresh ciphertext for a lost key.
-	credentialKeyCreateLockPath = "~/.local/share/serverpro/credential-key.lock"
+	credentialKeyCreateLockPath = "~/.local/share/serverpro/credential-key.lock" //nolint:gosec // G101: local lockfile path constant, not a credential.
 )
 
 var (

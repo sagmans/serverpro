@@ -3,7 +3,7 @@ package config
 import "github.com/sagmans/serverpro/internal/servername"
 
 const (
-	defaultCredentialsJSONPath = "~/.config/serverpro/credentials.json"
+	defaultCredentialsJSONPath = "~/.config/serverpro/credentials.json" //nolint:gosec // G101: default local file path constant, not a credential.
 	// TokenDefaultTailnet is token-relative, so destructive global operations cannot treat it as durable identity.
 	TokenDefaultTailnet = "-"
 	// DefaultRebootWindow is a low-traffic hour for most operators; the

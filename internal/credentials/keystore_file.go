@@ -16,13 +16,13 @@ const (
 	// credentialKeyFilePath keeps the data key outside ~/.config/serverpro so
 	// a config backup, dotfile sync, or support bundle never carries the key
 	// next to the ciphertext it unlocks.
-	credentialKeyFilePath = "~/.local/share/serverpro/credential-key.txt"
+	credentialKeyFilePath = "~/.local/share/serverpro/credential-key.txt" //nolint:gosec // G101: local key file path constant, not a credential.
 	// pendingKeyFilePath holds the next key while a rotation rewrites files.
 	// It persists before any file changes, so an interrupted rotation can be
 	// resumed and reads never lose the key a file was sealed with.
 	pendingKeyFilePath       = "~/.local/share/serverpro/credential-key.next.txt"
-	credentialKeyTempPattern = ".credential-key-*.tmp"
-	credentialKeyFileKind    = "credential key"
+	credentialKeyTempPattern = ".credential-key-*.tmp" //nolint:gosec // G101: local temp file pattern constant, not a credential.
+	credentialKeyFileKind    = "credential key"        //nolint:gosec // G101: human-readable artifact label constant, not a credential.
 	// credentialKeyCommentPrefix marks lines the age identity-file format
 	// ignores, so the file stays readable by the age CLI for manual recovery.
 	credentialKeyCommentPrefix = "#"

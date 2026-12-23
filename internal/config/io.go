@@ -95,7 +95,7 @@ func Update(path string, mutate func(*Config) error) error {
 		return err
 	}
 	defer unlock()
-	body, err := os.ReadFile(path)
+	body, err := os.ReadFile(path) //nolint:gosec // G304: operator-managed config path already expanded and serialized under lockConfig.
 	if err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func SaveIfUnchanged(path string, cfg Config, expected []byte, expectedExists bo
 		return err
 	}
 	defer unlock()
-	current, err := os.ReadFile(path)
+	current, err := os.ReadFile(path) //nolint:gosec // G304: operator-managed config path already expanded and serialized under lockConfig.
 	currentExists := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

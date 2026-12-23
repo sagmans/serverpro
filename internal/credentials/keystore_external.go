@@ -73,7 +73,7 @@ func (commandKeyStore) Kind() string { return keyStoreCommand }
 func (s commandKeyStore) Load() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), keyCommandTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, keyCommandShell, "-c", s.command)
+	cmd := exec.CommandContext(ctx, keyCommandShell, "-c", s.command) //nolint:gosec // G204: intentional operator-configured SERVERPRO_CREDENTIAL_KEY_COMMAND execution bounded by process-group timeout and discarded stderr.
 	// Run the command in its own process group and kill the whole group on
 	// timeout, so a secret manager the shell spawned cannot outlive it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

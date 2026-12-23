@@ -40,7 +40,7 @@ func Lock(path string) (func(), error) {
 	if err := os.Chmod(dir, DefaultDirMode); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, DefaultFileMode)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, DefaultFileMode) //nolint:gosec // G304: private lockfile path inside a 0700 directory.
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +309,7 @@ func removeAt(parent *os.File, name string, recursive bool) error {
 }
 
 func syncDirectory(path string) error {
-	dir, err := os.Open(path)
+	dir, err := os.Open(path) //nolint:gosec // G304: parent directory of an atomic private write opened to fsync.
 	if err != nil {
 		return err
 	}
@@ -344,7 +344,7 @@ func ReadPrivate(path, kind string) ([]byte, error) {
 	if err := EnsurePrivateDir(path, kind); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: ReadPrivate enforces EnsurePrivateDir, O_NOFOLLOW, and 0600 mode checks.
 	if err != nil {
 		return nil, err
 	}

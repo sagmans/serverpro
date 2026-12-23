@@ -7,35 +7,37 @@ linters:
   default: none
   exclusions:
     rules:
-      # Re-enabled for production code (0 findings); test fixtures in
-      # t.TempDir() use readable temp permissions without handling secrets.
+      # Production code enforces every gosec rule with zero repo-wide
+      # exclusions; tests still enforce G101 and all other rules. Only
+      # test-harness subprocess execution (G204), executable/negative-mode
+      # fixture chmods (G302), temp-dir reads (G304), and temp stub script
+      # writes (G306) are scoped out of _test.go.
       - path: _test\.go$
         linters:
           - gosec
-        text: "G306"
+        text: "G204|G302|G304|G306"
   enable:
+    - bidichk
+    - bodyclose
+    - durationcheck
     - errcheck
+    - gomoddirectives
     - gosec
     - ineffassign
     - misspell
+    - nilnesserr
+    - nolintlint
     - revive
     - staticcheck
     - unused
   settings:
     gosec:
-      excludes:
-        # Constant key-file paths and doctor remediation hints trigger token-name
-        # heuristics across config/credentials/doctor packages with no embedded secrets.
-        - G101
-        # Operator CLI and doctor wrappers intentionally invoke external tools
-        # (fzf, ssh, tailscale, keystore helpers) with explicit argument arrays.
-        - G204
-        # Directory chmod 0o700 in namespace_commands.go requires owner search bit;
-        # regular secret files enforce 0600 via internal/privatefile.
-        - G302
-        # Operator-configured config, state, and key paths are explicitly opened
-        # and verified for ownership/mode through internal/privatefile.
-        - G304
+      severity: low
+      confidence: low
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
     revive:
       rules:
         - name: blank-imports

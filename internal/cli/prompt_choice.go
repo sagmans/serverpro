@@ -80,7 +80,7 @@ func (a *app) fzfChoice(label string, choices []choice) (string, bool) {
 	for _, option := range choices {
 		_, _ = fmt.Fprintf(&input, "%s\t%s\n", option.Value, option.Description)
 	}
-	cmd := exec.Command("fzf", "--prompt", label+": ", "--height", "40%", "--with-nth", "1..")
+	cmd := exec.Command("fzf", "--prompt", label+": ", "--height", "40%", "--with-nth", "1..") //nolint:gosec // G204: fixed fzf binary with discrete argv; label is an internal CLI prompt title.
 	cmd.Stdin = strings.NewReader(input.String())
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()

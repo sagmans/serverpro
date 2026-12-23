@@ -84,7 +84,7 @@ func runSSHCommandWithOutputLimit(ctx context.Context, timeout time.Duration, la
 		ctx, cancel = contextWithDefaultTimeout(ctx, defaultTailscaleSSHTimeout)
 	}
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: centralized SSH transport wrapper called only with fixed tailscale or validated OpenSSH binary and discrete argv.
 	cmd.Stdin = strings.NewReader(stdin)
 	out := &commandOutputBuffer{limit: outputLimit}
 	cmd.Stdout = out

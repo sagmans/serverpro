@@ -141,7 +141,7 @@ func findEncryptedCredentialFile() (string, error) {
 // check on purpose: the scan reads no secret, and a loose legacy file that the
 // pending write is about to tighten must not block key creation.
 func hasEncryptedHeader(path string) (bool, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: managed credential path opened with O_NOFOLLOW to sniff only the age armor header.
 	if err != nil {
 		return false, err
 	}

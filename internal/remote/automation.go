@@ -138,7 +138,7 @@ func (n AutomationNode) sshArgs(knownHosts, user, host, remoteCommand string) []
 func (n AutomationNode) status(ctx context.Context) (automationStatus, error) {
 	ctx, cancel := context.WithTimeout(ctx, automationStatusTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, n.CLI, "--socket="+n.Socket, "status", "--json")
+	cmd := exec.CommandContext(ctx, n.CLI, "--socket="+n.Socket, "status", "--json") //nolint:gosec // G204: operator-configured tailscale binary against local LocalAPI socket with fixed status subcommand.
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError

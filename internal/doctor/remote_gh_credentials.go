@@ -11,18 +11,18 @@ import (
 )
 
 const (
-	ghTokenParityCheckName = "gh token parity"
+	ghTokenParityCheckName = "gh token parity" //nolint:gosec // G101: doctor check name constant, not a credential.
 	// Mismatched fingerprints have two possible winners and doctor cannot know
 	// which copy is current, so drift is reported for a human decision only.
-	ghTokenParityConvergeRemediation = "rerun serverpro server bootstrap NAME git to converge gh credentials"
-	ghTokenParityDeployHint          = "run serverpro server doctor NAME --fix to deploy the stored PAT"
+	ghTokenParityConvergeRemediation = "rerun serverpro server bootstrap NAME git to converge gh credentials" //nolint:gosec // G101: doctor remediation guidance constant, not a credential.
+	ghTokenParityDeployHint          = "run serverpro server doctor NAME --fix to deploy the stored PAT"      //nolint:gosec // G101: doctor remediation hint constant, not a credential.
 	// Rotation is the only remaining move once GitHub itself rejected the stored
 	// PAT: deploying it again would only re-publish a credential known to be dead.
-	ghTokenParityRotateRemediation = "rotate the GitHub PAT, then rerun serverpro server bootstrap NAME git"
+	ghTokenParityRotateRemediation = "rotate the GitHub PAT, then rerun serverpro server bootstrap NAME git" //nolint:gosec // G101: doctor remediation guidance constant, not a credential.
 	// An unanswered probe is evidence about transport, not about the credential, so
 	// the operator gets the reachability lead instead of a credential verdict.
-	ghTokenParityUnverifiedRemediation = "check remote egress to api.github.com, then rerun serverpro server doctor NAME"
-	ghTokenParityRetryRemediation      = "rerun serverpro server doctor NAME --fix"
+	ghTokenParityUnverifiedRemediation = "check remote egress to api.github.com, then rerun serverpro server doctor NAME" //nolint:gosec // G101: doctor remediation guidance constant, not a credential.
+	ghTokenParityRetryRemediation      = "rerun serverpro server doctor NAME --fix"                                       //nolint:gosec // G101: doctor remediation guidance constant, not a credential.
 )
 
 // ghAuthVerdict keeps a proven rejection distinct from every situation where

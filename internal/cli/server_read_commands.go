@@ -199,7 +199,7 @@ func (a *app) runServerSSH(ctx context.Context, name string) error {
 		row := sshDryRunRow{DryRun: true, Target: target, Command: []string{"tailscale", "ssh", target}}
 		return writeJSON(a.stdout, row)
 	}
-	execCmd := exec.CommandContext(ctx, "tailscale", "ssh", target)
+	execCmd := exec.CommandContext(ctx, "tailscale", "ssh", target) //nolint:gosec // G204: fixed tailscale ssh subcommand with managed user@host target and no shell.
 	execCmd.Stdin = os.Stdin
 	execCmd.Stdout = os.Stdout
 	execCmd.Stderr = os.Stderr
@@ -513,7 +513,7 @@ func (a *app) selectServerMatchWithFZF(options []string) (string, bool, error) {
 	if err != nil {
 		return "", false, nil
 	}
-	cmd := exec.Command(path)
+	cmd := exec.Command(path) //nolint:gosec // G204: path comes exclusively from exec.LookPath("fzf") with no arguments.
 	cmd.Stdin = strings.NewReader(strings.Join(options, "\n"))
 	cmd.Stderr = a.stderr
 	var out bytes.Buffer

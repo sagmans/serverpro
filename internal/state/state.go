@@ -96,7 +96,7 @@ type Validation struct {
 }
 
 func Load(path string) (State, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: managed server state path constructed by config/state helpers.
 	if err != nil {
 		return State{}, err
 	}

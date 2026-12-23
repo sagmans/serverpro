@@ -13,7 +13,7 @@ import (
 )
 
 func TestDoctorRedactsGitHubPATResolvedAfterCredentialSnapshot(t *testing.T) {
-	const secret = "fixture-pat-resolved-after-create-snapshot"
+	const secret = "fixture-pat-resolved-after-create-snapshot" //nolint:gosec // G101: synthetic test fixture for redaction verification.
 	for _, source := range []string{"prompted", "stored"} {
 		t.Run(source, func(t *testing.T) {
 			cfgPath := createTestConfig(t)

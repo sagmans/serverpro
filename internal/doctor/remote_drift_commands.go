@@ -72,7 +72,7 @@ const (
 	cryptHashPattern = `\$(1|2[aby]|5|6|7|y|gy)\$[./0-9A-Za-z$]+`
 	// passwdKeyPattern catches cloud-config password keys whose value is not
 	// a recognizable crypt string, such as a plain-text passwd.
-	passwdKeyPattern = `^[[:space:]-]*(hashed_)?passwd:`
+	passwdKeyPattern = `^[[:space:]-]*(hashed_)?passwd:` //nolint:gosec // G101: regex matching cloud-config passwd keys, not a credential.
 
 	tailscaleOperatorCheckName   = "tailscale operator"
 	tailscaleOperatorRemediation = "clear it with: sudo tailscale set --operator= (an operator reconfigures tailscaled, including Serve and Funnel, without the sudo password)"

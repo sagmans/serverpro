@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/sagmans/serverpro/internal/config"
+	"github.com/sagmans/serverpro/internal/privatefile"
 	"github.com/sagmans/serverpro/internal/state"
 	"github.com/spf13/cobra"
 )
@@ -59,10 +60,11 @@ func (a *app) runNamespaceCreate(ctx context.Context, namespace string) error {
 	}
 	defer unlockNamespace()
 	for _, dir := range []string{cfgDir, stDir} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		// Private namespace config/state directories need owner search permission (0700).
+		if err := os.MkdirAll(dir, privatefile.DefaultDirMode); err != nil {
 			return err
 		}
-		if err := os.Chmod(dir, 0o700); err != nil {
+		if err := os.Chmod(dir, privatefile.DefaultDirMode); err != nil {
 			return err
 		}
 	}

@@ -80,19 +80,19 @@ func RunAPTUpdate(t *testing.T, lockedAttempts int, failure, lockError string, r
 	}
 	code, stdout, stderr := runFn(dir, binDir, env)
 	run := APTUpdateRun{Status: code, Stdout: stdout, Stderr: stderr}
-	callsRaw, err := os.ReadFile(callsPath)
+	callsRaw, err := os.ReadFile(callsPath) //nolint:gosec // G304: test fixture output log created inside t.TempDir().
 	if err != nil {
 		t.Fatal(err)
 	}
 	if run.Calls, err = strconv.Atoi(strings.TrimSpace(string(callsRaw))); err != nil {
 		t.Fatal(err)
 	}
-	if localeRaw, err := os.ReadFile(localePath); err == nil {
+	if localeRaw, err := os.ReadFile(localePath); err == nil { //nolint:gosec // G304: test fixture output log created inside t.TempDir().
 		run.Locale = string(localeRaw)
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	if sleepsRaw, err := os.ReadFile(sleepLog); err == nil {
+	if sleepsRaw, err := os.ReadFile(sleepLog); err == nil { //nolint:gosec // G304: test fixture output log created inside t.TempDir().
 		run.Sleeps = strings.Fields(string(sleepsRaw))
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func WritePrivateExecutable(t *testing.T, path, body string) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(path, 0o700); err != nil {
+	if err := os.Chmod(path, 0o700); err != nil { //nolint:gosec // G302: test fixture stub script inside t.TempDir() requires owner execute bit (0700).
 		t.Fatal(err)
 	}
 }

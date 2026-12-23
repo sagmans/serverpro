@@ -139,7 +139,7 @@ func TestGHCredentialReadCommandFingerprintAndVerdict(t *testing.T) {
 	fixture := newDoctorGitCommandFixture(t)
 	fixture.writeExecutable(t, "sha256sum", "#!/bin/sh\nh=\"$(openssl dgst -sha256 -r | cut -d' ' -f1)\"\nprintf '%s  -\\n' \"$h\"\n")
 	fixture.writeExecutable(t, "curl", curlStub)
-	token := "ghp_fixture_hosts_token"
+	token := "ghp_fixture_hosts_token" //nolint:gosec // G101: synthetic test fixture token.
 	hosts := filepath.Join(fixture.home, filepath.FromSlash(ghHostsConfigRelativePath))
 	writeHosts := func(t *testing.T, value string) {
 		t.Helper()
@@ -211,7 +211,7 @@ func TestGHCredentialReadCommandRealCurl(t *testing.T) {
 	if err != nil {
 		t.Skip("curl unavailable for local HTTP regression")
 	}
-	const token = "ghp_loopback_fixture_token"
+	const token = "ghp_loopback_fixture_token" //nolint:gosec // G101: synthetic loopback test fixture token.
 	headers := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
